@@ -4244,6 +4244,7 @@
   let drivers = [];
   let driversDirectoryVisible = false;
   let selectedShaaficiDriverPhone = "";
+  let selectedShaaficiDriverOptionKey = "";
   let selectedShaaficiOrderIndex = 0;
   let editingId = null;
   let orderSort = { key: "createdAt", direction: "desc" };
@@ -5040,6 +5041,41 @@
       .map(({ driver }) => driver);
   }
 
+  function getShaaficiDriverOptions() {
+    const registeredDrivers = drivers.map((driver) => ({
+      ...driver,
+      optionKey: `registered:${driver.phone}`,
+      isUnregistered: false
+    }));
+    if (!cloudDeployment || !["owner", "admin"].includes(cloudRole)) return registeredDrivers;
+
+    const unregisteredDrivers = new Map();
+    orders.forEach((order) => {
+      if (order.deletedAt) return;
+      const name = String(order.driver || "").trim();
+      const phone = String(order.driverPhone || "").trim();
+      const normalizedName = name.toLocaleLowerCase();
+      const normalizedPhone = phone.replace(/\D/g, "");
+      if (!name && !phone) return;
+      const isRegistered = drivers.some((driver) =>
+        driver.name.trim().toLocaleLowerCase() === normalizedName
+        || Boolean(normalizedPhone && driver.phone.replace(/\D/g, "") === normalizedPhone)
+      );
+      if (isRegistered) return;
+
+      const identity = normalizedPhone ? `phone:${normalizedPhone}` : `name:${normalizedName}`;
+      if (unregisteredDrivers.has(identity)) return;
+      unregisteredDrivers.set(identity, {
+        driverKey: `unregistered:${identity}`,
+        name: name || "Unregistered driver",
+        phone,
+        optionKey: `unregistered:${identity}`,
+        isUnregistered: true
+      });
+    });
+    return [...registeredDrivers, ...unregisteredDrivers.values()];
+  }
+
   function renderAdminDriverDeliveryBulkControls(visibleOrders) {
     const controls = $("#shaafici-driver-delivery-bulk-controls");
     const selectAll = $("#shaafici-select-all-deliveries");
@@ -5078,20 +5114,26 @@
     });
     const query = $("#shaafici-driver-search").value.trim().toLocaleLowerCase();
     const dateRange = getDriverDateRange();
-    const orderedDrivers = sortDriversByOrderCount(drivers.filter((driver) =>
+    const driverOptions = getShaaficiDriverOptions();
+    const orderedDrivers = sortDriversByOrderCount(driverOptions.filter((driver) =>
       `${driver.name} ${driver.phone}`.toLocaleLowerCase().includes(query)
     ), dateRange);
     options.replaceChildren();
     optionsEmpty.hidden = orderedDrivers.length > 0;
-    $("#shaafici-driver-options-empty strong").textContent = drivers.length
+    $("#shaafici-driver-options-empty strong").textContent = driverOptions.length
       ? "No matching drivers"
-      : "No saved drivers";
-    $("#shaafici-driver-options-empty span").textContent = drivers.length
+      : "No drivers available";
+    $("#shaafici-driver-options-empty span").textContent = driverOptions.length
       ? "Try a different name or phone number."
-      : "No drivers are available yet.";
+      : ["owner", "admin"].includes(cloudRole)
+        ? "No registered or unregistered assigned drivers were found."
+        : "No saved drivers are available.";
 
-    if (!orderedDrivers.some((driver) => driver.phone === selectedShaaficiDriverPhone)) {
-      selectedShaaficiDriverPhone = orderedDrivers[0]?.phone || "";
+    if (!orderedDrivers.some((driver) => driver.optionKey === selectedShaaficiDriverOptionKey)) {
+      const selectedDriver = orderedDrivers.find((driver) => driver.phone === selectedShaaficiDriverPhone)
+        || orderedDrivers[0];
+      selectedShaaficiDriverOptionKey = selectedDriver?.optionKey || "";
+      selectedShaaficiDriverPhone = selectedDriver?.phone || "";
       selectedShaaficiOrderIndex = 0;
     }
 
@@ -5100,15 +5142,17 @@
       const button = document.createElement("button");
       button.type = "button";
       button.className = "shaafici-driver-option";
-      button.classList.toggle("active", driver.phone === selectedShaaficiDriverPhone);
-      button.setAttribute("aria-pressed", String(driver.phone === selectedShaaficiDriverPhone));
+      button.classList.toggle("active", driver.optionKey === selectedShaaficiDriverOptionKey);
+      button.setAttribute("aria-pressed", String(driver.optionKey === selectedShaaficiDriverOptionKey));
 
       const identity = document.createElement("span");
       identity.className = "shaafici-driver-identity";
       const name = document.createElement("strong");
       name.textContent = driver.name;
       const phone = document.createElement("small");
-      phone.textContent = driver.phone;
+      phone.textContent = driver.isUnregistered
+        ? driver.phone ? `${driver.phone} - Unregistered` : "Unregistered driver"
+        : driver.phone;
       identity.append(name, phone);
 
       const orderCount = document.createElement("span");
@@ -5116,6 +5160,7 @@
       orderCount.textContent = `${driverOrders.length} ${driverOrders.length === 1 ? "order" : "orders"}`;
       button.append(identity, orderCount);
       button.addEventListener("click", () => {
+        selectedShaaficiDriverOptionKey = driver.optionKey;
         selectedShaaficiDriverPhone = driver.phone;
         selectedShaaficiOrderIndex = 0;
         selectedDriverDeliveryOrderIds.clear();
@@ -5124,7 +5169,7 @@
       options.append(button);
     });
 
-    const selectedDriver = orderedDrivers.find((driver) => driver.phone === selectedShaaficiDriverPhone);
+    const selectedDriver = orderedDrivers.find((driver) => driver.optionKey === selectedShaaficiDriverOptionKey);
     if (!selectedDriver) {
       renderAdminDriverDeliveryBulkControls([]);
       $("#shaafici-driver-activity").hidden = true;
@@ -5135,7 +5180,7 @@
       $("#shaafici-delivery-feedback").hidden = true;
       orderDetails.hidden = true;
       orderEmpty.hidden = false;
-      orderEmpty.textContent = drivers.length
+      orderEmpty.textContent = driverOptions.length
         ? query ? "No drivers match your search." : "Choose a driver to see their orders."
         : "No drivers are available yet.";
       return;
@@ -5490,7 +5535,8 @@
   }
 
   function markCurrentDriverTransferDelivered() {
-    const driver = drivers.find((entry) => entry.phone === selectedShaaficiDriverPhone);
+    const driver = getShaaficiDriverOptions()
+      .find((entry) => entry.optionKey === selectedShaaficiDriverOptionKey);
     const order = driver && getOrdersForDriver(driver, getDriverDateRange())[selectedShaaficiOrderIndex];
     if (!order || !canAdminMarkDriverTransferDelivered(order)) {
       showToast("This transfer cannot be marked delivered.");
@@ -9339,7 +9385,8 @@
     renderShaaficiDrivers();
   });
   $("#shaafici-order-next").addEventListener("click", () => {
-    const driver = drivers.find((entry) => entry.phone === selectedShaaficiDriverPhone);
+    const driver = getShaaficiDriverOptions()
+      .find((entry) => entry.optionKey === selectedShaaficiDriverOptionKey);
     if (!driver) return;
     const driverOrders = getOrdersForDriver(driver, getDriverDateRange());
     selectedShaaficiOrderIndex = Math.min(

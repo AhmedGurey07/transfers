@@ -227,6 +227,7 @@
   let editingCatalogIndex = -1;
   let adjustingCatalogIndex = -1;
   const selectedDriverDeliveryOrderIds = new Set();
+  const approvalRequestsInProgress = new Map();
   let visibleAdminDeliverableOrderIds = [];
   let adminDriverBulkDeliveryInProgress = false;
   let catalogAdjustments = [];
@@ -2241,16 +2242,18 @@
     await saveOfflineSnapshot();
   }
 
-  async function loadCatalogFromCloud() {
+  async function loadCatalogFromCloud(locationId = activeLocationId) {
     const { data, error } = await supabaseClient
       .from("workspace_catalog")
       .select("data")
       .eq("catalog_key", "default")
-      .eq("location_id", activeLocationId)
+      .eq("location_id", locationId)
       .maybeSingle();
     if (error) throw error;
-    if (data?.data && catalogHasWorkbookColumns(data.data)) applySyncedSourceData(data.data);
-    else clearCatalogForLocation();
+    if (locationId === activeLocationId) {
+      if (data?.data && catalogHasWorkbookColumns(data.data)) applySyncedSourceData(data.data);
+      else clearCatalogForLocation();
+    }
     return Boolean(data?.data);
   }
 
@@ -7880,11 +7883,19 @@
       });
       const actions = document.createElement("td");
       if (["owner", "admin"].includes(cloudRole)) {
+        const requestKey = `${request.type}:${request.id}`;
+        const activeDecision = approvalRequestsInProgress.get(requestKey);
         ["approve", "reject"].forEach((decision) => {
           const button = document.createElement("button");
           button.type = "button";
           button.className = "order-action-button";
-          button.textContent = decision === "approve" ? "Approve" : "Reject";
+          button.disabled = Boolean(activeDecision);
+          button.setAttribute("aria-busy", String(Boolean(activeDecision)));
+          button.textContent = activeDecision
+            ? activeDecision === decision
+              ? decision === "approve" ? "Approving…" : "Rejecting…"
+              : "Please wait…"
+            : decision === "approve" ? "Approve" : "Reject";
           button.addEventListener("click", () => decideApproval(request, decision));
           actions.append(button);
         });
@@ -7904,22 +7915,84 @@
       showToast("Only workspace admins can decide approval requests.");
       return;
     }
+    const requestKey = `${request.type}:${request.id}`;
+    if (approvalRequestsInProgress.has(requestKey)) return;
+    const requestLocationId = activeLocationId;
+    approvalRequestsInProgress.set(requestKey, decision);
+    renderApprovalRequests();
     try {
       const body = request.type === "Order"
         ? { action: "decide-order", orderId: request.id, decision }
         : request.type === "Delivery confirmation"
           ? { action: "decide-delivery", orderId: request.id, decision }
           : { action: "decide-adjustment", requestId: request.id, decision, locationId: activeLocationId };
-      await invokeWorkflowManagement(body);
-      await loadCloudData(false);
-      renderProductCatalogOptions();
+      const result = await invokeWorkflowManagement(body);
+      const decidedAt = Date.now();
+      if (request.type === "Order" || request.type === "Delivery confirmation") {
+        const orderIndex = orders.findIndex((order) => order.id === request.id);
+        if (orderIndex >= 0) {
+          const previousOrder = orders[orderIndex];
+          const fallbackOrder = request.type === "Order"
+            ? {
+              ...previousOrder,
+              approvalStatus: decision === "approve" ? "approved" : "rejected",
+              approvalDecidedAt: decidedAt,
+              catalogTakenApplied: decision === "approve" || previousOrder.catalogTakenApplied
+            }
+            : {
+              ...previousOrder,
+              deliveryConfirmationStatus: decision === "approve" ? "approved" : "rejected",
+              deliveryConfirmationDecidedAt: decidedAt,
+              status: decision === "approve" ? "Delivered" : "In progress",
+              ...(decision === "approve" ? { deliveredAt: decidedAt } : {})
+            };
+          const responseOrder = result?.order && typeof result.order === "object" && !Array.isArray(result.order)
+            ? result.order
+            : {};
+          const updatedOrder = {
+            ...fallbackOrder,
+            ...responseOrder,
+            id: previousOrder.id,
+            locationId: previousOrder.locationId
+          };
+          if (request.type === "Delivery confirmation" && decision === "reject") {
+            delete updatedOrder.deliveredAt;
+          }
+          orders = [...orders];
+          orders[orderIndex] = updatedOrder;
+        }
+      } else {
+        catalogApprovals = catalogApprovals.map((adjustment) =>
+          adjustment.id === request.id
+            ? { ...adjustment, status: decision === "approve" ? "approved" : "rejected" }
+            : adjustment
+        );
+      }
       renderApprovalRequests();
       renderAllOrders();
       renderOverview();
       showToast(`${request.type} request ${decision === "approve" ? "approved" : "rejected"}.`);
+      if ((request.type === "Order" || request.type === "Stock adjustment") && decision === "approve") {
+        void loadCatalogFromCloud(requestLocationId).then((loaded) => {
+          if (requestLocationId !== activeLocationId) return;
+          if (!loaded) throw new Error("The updated catalog could not be found.");
+          renderProductCatalogOptions();
+          if ($("#catalog-view").classList.contains("active")) renderProductCatalogTable();
+          renderOverview();
+          return saveOfflineSnapshot();
+        }).catch((error) => {
+          console.error("Approval succeeded, but the catalog refresh failed.", error);
+          showToast(`Approved, but the catalog refresh failed: ${error.message || "Reload to verify stock."}`);
+        });
+      } else {
+        void saveOfflineSnapshot();
+      }
     } catch (error) {
       console.error("Could not decide approval request.", error);
       showToast(error.message || "Could not update the approval request.");
+    } finally {
+      approvalRequestsInProgress.delete(requestKey);
+      renderApprovalRequests();
     }
   }
 

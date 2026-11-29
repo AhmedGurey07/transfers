@@ -210,6 +210,7 @@
     ? localStorage.getItem(ACTIVE_LOCATION_KEY)
     : DEFAULT_LOCATION_ID;
   let unassignedOrders = [];
+  let ownerDriverOrderSummaries = null;
   let offlineReadOnly = false;
   let preferredOfflineUserId = "";
   let currentPreparedBy = "Eng Ahmed Gurey";
@@ -2235,7 +2236,7 @@
       data,
       updated_at: new Date().toISOString()
     }, { onConflict: "location_id,catalog_key" });
-    if (error) throw error;
+    if (error) throw formatLocationSaveError(error, "catalog");
     if (syncWorkbook && activeLocationId === DEFAULT_LOCATION_ID) await syncCatalogToWorkbook(data);
     await saveOfflineSnapshot();
   }
@@ -2748,6 +2749,7 @@
       const snapshot = await loadOfflineSnapshot();
       cloudUser = snapshot.user;
       cloudRole = snapshot.role;
+      ownerDriverOrderSummaries = null;
       cloudDriverKey = snapshot.driverKey || "";
       cloudLocationId = snapshot.locationId;
       activeLocationId = snapshot.locationId;
@@ -3026,6 +3028,9 @@
 
   async function loadCloudData(importLocalData, { render = true, saveSnapshot = true } = {}) {
     const isOwner = cloudRole === "owner";
+    const ownerDriverOrderSummariesPromise = isOwner
+      ? loadOwnerDriverOrderSummaries()
+      : Promise.resolve(null);
     let orderQuery = supabaseClient.from("orders").select("id,data,location_id").order("id");
     orderQuery = isOwner
       ? orderQuery.or(`location_id.eq.${activeLocationId},location_id.is.null`)
@@ -3040,14 +3045,16 @@
     const onlineOrderIdsQuery = importLocalData && isOwner
       ? supabaseClient.from("orders").select("id")
       : Promise.resolve({ data: null, error: null });
-    const [orderResult, driverResult, catalogResult, returnResult, onlineOrderIdsResult] = await Promise.all([
+    const [orderResult, driverResult, catalogResult, returnResult, onlineOrderIdsResult, ownerOrderSummaries] = await Promise.all([
       orderQuery,
       driverQuery,
       supabaseClient.from("workspace_catalog").select("data")
         .eq("catalog_key", "default").eq("location_id", activeLocationId).maybeSingle(),
       returnQuery,
-      onlineOrderIdsQuery
+      onlineOrderIdsQuery,
+      ownerDriverOrderSummariesPromise
     ]);
+    ownerDriverOrderSummaries = ownerOrderSummaries;
     if (orderResult.error) throw orderResult.error;
     if (driverResult.error) throw driverResult.error;
     if (catalogResult.error) throw catalogResult.error;
@@ -3933,6 +3940,7 @@
       } catch (error) {
         cloudUser = null;
         cloudRole = "staff";
+        ownerDriverOrderSummaries = null;
         cloudDriverKey = "";
         cloudLocationId = "";
         unassignedOrders = [];
@@ -3970,6 +3978,7 @@
     createdByUsers = [];
     createdByUsersLocationId = "";
     cloudRole = "staff";
+    ownerDriverOrderSummaries = null;
     cloudDriverKey = "";
     setView("overview");
     orders = [];
@@ -4368,14 +4377,15 @@
           return {
             id: order.id,
             location_id: locationId,
-            data: { ...order, locationId }
+            data: { ...order, locationId },
+            updated_at: new Date().toISOString()
           };
         }),
         { onConflict: "id" }
       );
       if (error) {
         console.error("Could not save orders online.", error);
-        showToast(`Could not save online: ${error.message}`);
+        showToast(formatLocationSaveError(error, "the order").message);
         return false;
       }
       try {
@@ -4568,7 +4578,7 @@
       `${driver.name} ${driver.phone}`.toLocaleLowerCase().includes(query)
     );
     list.replaceChildren();
-    sortDriversByOrderCount(matchingDrivers).forEach((driver) => {
+    [...matchingDrivers].sort((left, right) => left.name.localeCompare(right.name)).forEach((driver) => {
       const row = document.createElement("tr");
       const nameCell = document.createElement("td");
       const phoneCell = document.createElement("td");
@@ -4683,6 +4693,265 @@
     if (/^\d{4}-\d{2}-\d{2}$/.test(order.date)) return order.date;
     const createdAt = Number(order.createdAt);
     return createdAt ? dateValue(new Date(createdAt)) : "";
+  }
+
+  async function loadOwnerDriverOrderSummaries() {
+    const pageSize = 500;
+    const summaries = [];
+    let lastId = "";
+    while (true) {
+      let query = supabaseClient.from("orders")
+        .select("id,location_id,driver_name:data->>driver,driver_phone:data->>driverPhone,deleted_at:data->>deletedAt")
+        .order("id")
+        .limit(pageSize);
+      if (lastId) query = query.gt("id", lastId);
+      const { data, error } = await query;
+      if (error) throw new Error(`Could not load all-branch driver order totals: ${error.message}`);
+      if (!data.length) break;
+      data.forEach((row) => {
+        if (!WORKSPACE_LOCATION_NAMES.has(row.location_id) || Number(row.deleted_at) > 0) return;
+        summaries.push({
+          locationId: row.location_id,
+          driverName: String(row.driver_name || "").trim().toLocaleLowerCase(),
+          driverPhone: driverPhoneDigits(String(row.driver_phone || ""))
+        });
+      });
+      lastId = data[data.length - 1].id;
+    }
+    return summaries;
+  }
+
+  function getDriverOrderCountByLocation(driver, locationId) {
+    if (!ownerDriverOrderSummaries) return null;
+    const driverName = driver.name.trim().toLocaleLowerCase();
+    const driverPhone = driverPhoneDigits(driver.phone);
+    return ownerDriverOrderSummaries.filter((summary) =>
+      summary.locationId === locationId
+      && (summary.driverName === driverName
+        || Boolean(driverPhone && summary.driverPhone === driverPhone))
+    ).length;
+  }
+
+  function getDriverOrderTotalsRows() {
+    return drivers.map((driver) => {
+      const branchCounts = WORKSPACE_LOCATIONS.map((branch) =>
+        getDriverOrderCountByLocation(driver, branch.id)
+      );
+      return {
+        driver,
+        branchCounts,
+        total: branchCounts.every(Number.isFinite)
+          ? branchCounts.reduce((sum, count) => sum + count, 0)
+          : null
+      };
+    });
+  }
+
+  function getVisibleDriverOrderTotals() {
+    const query = $("#driver-order-totals-search").value.trim().toLocaleLowerCase();
+    const sortBy = $("#driver-order-totals-sort").value;
+    return getDriverOrderTotalsRows()
+      .filter(({ driver }) => !query
+        || `${driver.name} ${driver.phone}`.toLocaleLowerCase().includes(query))
+      .sort((left, right) => {
+        if (sortBy === "name") return left.driver.name.localeCompare(right.driver.name);
+        const branchIndex = sortBy.startsWith("branch:")
+          ? WORKSPACE_LOCATIONS.findIndex((branch) => `branch:${branch.id}` === sortBy)
+          : -1;
+        const leftCount = branchIndex >= 0 ? left.branchCounts[branchIndex] : left.total;
+        const rightCount = branchIndex >= 0 ? right.branchCounts[branchIndex] : right.total;
+        return (rightCount ?? -1) - (leftCount ?? -1)
+          || (right.total ?? -1) - (left.total ?? -1)
+          || left.driver.name.localeCompare(right.driver.name);
+      });
+  }
+
+  function renderDriverOrderChart(target, empty, values, unit, emptyMessage) {
+    if (values === null) {
+      target.replaceChildren();
+      empty.textContent = "Connect to the internet to load all-branch order totals.";
+      empty.hidden = false;
+      return;
+    }
+
+    const entries = [...values]
+      .sort((left, right) => right[1] - left[1] || left[0].localeCompare(right[0], undefined, { sensitivity: "base" }));
+    const maximum = Math.max(1, entries[0]?.[1] || 0);
+    target.replaceChildren(...entries.map(([label, count]) => {
+      const row = document.createElement("li");
+      row.className = "analytics-row";
+      const heading = document.createElement("div");
+      heading.className = "analytics-row-heading";
+      const name = document.createElement("span");
+      name.className = "analytics-row-label";
+      name.textContent = label;
+      name.title = label;
+      const value = document.createElement("span");
+      value.className = "analytics-row-value";
+      const countLabel = `${count.toLocaleString("en")} ${count === 1 ? unit.replace(/s$/, "") : unit}`;
+      value.textContent = countLabel;
+      heading.append(name, value);
+
+      const track = document.createElement("div");
+      track.className = "analytics-bar-track";
+      track.setAttribute("role", "meter");
+      track.setAttribute("aria-label", `${label}: ${countLabel}`);
+      track.setAttribute("aria-valuemin", "0");
+      track.setAttribute("aria-valuemax", String(maximum));
+      track.setAttribute("aria-valuenow", String(count));
+      const bar = document.createElement("span");
+      bar.className = "analytics-bar";
+      bar.style.width = count ? `${Math.max(4, (count / maximum) * 100)}%` : "0%";
+      track.append(bar);
+      row.append(heading, track);
+      return row;
+    }));
+    empty.textContent = emptyMessage;
+    empty.hidden = entries.length > 0;
+  }
+
+  function renderDriverOrderTotals() {
+    const panel = $("#driver-order-totals-panel");
+    const button = $("#show-driver-order-totals");
+    if (!cloudDeployment || cloudRole !== "owner") {
+      button.hidden = true;
+      button.setAttribute("aria-expanded", "false");
+      panel.hidden = true;
+      return;
+    }
+
+    const header = $("#driver-order-totals-header");
+    const list = $("#driver-order-totals-list");
+    const sortSelect = $("#driver-order-totals-sort");
+    const selectedSort = sortSelect.value || "total";
+    sortSelect.replaceChildren();
+    [["total", "Total orders"], ["name", "Driver name"], ...WORKSPACE_LOCATIONS.map((branch) =>
+      [`branch:${branch.id}`, branch.name]
+    )].forEach(([value, label]) => {
+      const option = document.createElement("option");
+      option.value = value;
+      option.textContent = label;
+      sortSelect.append(option);
+    });
+    sortSelect.value = [...sortSelect.options].some((option) => option.value === selectedSort)
+      ? selectedSort
+      : "total";
+
+    $("#driver-order-totals-description").textContent = ownerDriverOrderSummaries
+      ? "All-time, non-deleted order totals by branch. Visible to the owner only."
+      : "Connect to the internet to load all-branch order totals.";
+    header.replaceChildren();
+    list.replaceChildren();
+    const columns = ["Driver", "Phone number", "Total orders", ...WORKSPACE_LOCATIONS.map((branch) => branch.name)];
+    columns.forEach((label) => {
+      const cell = document.createElement("th");
+      cell.scope = "col";
+      cell.textContent = label;
+      header.append(cell);
+    });
+
+    const assignedOrders = ownerDriverOrderSummaries?.filter((summary) =>
+      summary.driverName || summary.driverPhone
+    ) || null;
+    const branchActivity = ownerDriverOrderSummaries && WORKSPACE_LOCATIONS.map((branch) => ({
+      branch,
+      count: ownerDriverOrderSummaries.filter((summary) => summary.locationId === branch.id).length
+    })).sort((left, right) => right.count - left.count);
+    const branchOrderCounts = branchActivity
+      && branchActivity.map(({ branch, count }) => [branch.name, count]);
+    const driverOrderCounts = ownerDriverOrderSummaries === null
+      ? null
+      : getDriverOrderTotalsRows()
+        .filter(({ total }) => Number.isFinite(total) && total > 0)
+        .sort((left, right) => right.total - left.total
+          || left.driver.name.localeCompare(right.driver.name, undefined, { sensitivity: "base" }))
+        .slice(0, 10)
+        .map(({ driver, total }) => [
+          driver.phone ? `${driver.name} - ${driver.phone}` : driver.name,
+          total
+        ]);
+    renderDriverOrderChart(
+      $("#driver-orders-by-branch"),
+      $("#driver-orders-by-branch-empty"),
+      branchOrderCounts,
+      "orders",
+      "No branch orders to display."
+    );
+    renderDriverOrderChart(
+      $("#driver-orders-by-driver"),
+      $("#driver-orders-by-driver-empty"),
+      driverOrderCounts,
+      "orders",
+      "No assigned orders for saved drivers yet."
+    );
+    $("#driver-order-total-drivers").textContent = drivers.length.toLocaleString("en");
+    $("#driver-order-total-orders").textContent = assignedOrders
+      ? assignedOrders.length.toLocaleString("en")
+      : "—";
+    $("#driver-order-total-top-branch").textContent = branchActivity?.[0]?.count
+      ? branchActivity[0].branch.name
+      : branchActivity ? "No activity" : "—";
+    $("#driver-order-total-top-branch-count").textContent = branchActivity?.[0]?.count
+      ? `${branchActivity[0].count.toLocaleString("en")} orders`
+      : branchActivity ? "No assigned orders" : "Connect to load totals";
+
+    const driverTotals = getVisibleDriverOrderTotals();
+    driverTotals.forEach(({ driver, branchCounts, total }) => {
+      const row = document.createElement("tr");
+      const values = [driver.name, driver.phone, total === null ? "—" : String(total), ...branchCounts.map((count) =>
+        count === null ? "—" : String(count)
+      )];
+      values.forEach((value, index) => {
+        const cell = document.createElement("td");
+        cell.textContent = value;
+        if (index >= 2) {
+          cell.className = "driver-order-count";
+          cell.classList.toggle("has-orders", value !== "—" && Number(value) > 0);
+          cell.classList.toggle("zero-orders", value === "0");
+        }
+        row.append(cell);
+      });
+      list.append(row);
+    });
+
+    $("#driver-order-totals-table").hidden = driverTotals.length === 0;
+    $("#driver-order-totals-empty").hidden = driverTotals.length > 0;
+    $("#driver-order-totals-empty-title").textContent = drivers.length
+      ? "No matching drivers"
+      : "No drivers saved yet";
+    $("#driver-order-totals-empty-message").textContent = drivers.length
+      ? "Try another name or phone number."
+      : "Save a driver from an order form to see their order totals.";
+    $("#export-driver-order-totals").disabled = !ownerDriverOrderSummaries || driverTotals.length === 0;
+    button.hidden = false;
+  }
+
+  function exportDriverOrderTotalsCsv() {
+    if (cloudRole !== "owner" || !ownerDriverOrderSummaries) {
+      showToast("Connect as the owner to export all-branch driver totals.");
+      return;
+    }
+    const headers = ["Driver", "Phone number", "Total orders", ...WORKSPACE_LOCATIONS.map((branch) => branch.name)];
+    const rows = getVisibleDriverOrderTotals().map(({ driver, branchCounts, total }) => [
+      driver.name,
+      driver.phone,
+      total,
+      ...branchCounts
+    ]);
+    if (!rows.length) {
+      showToast("There are no driver totals to export.");
+      return;
+    }
+    const csv = [headers, ...rows].map((row) =>
+      row.map((value) => `"${String(value ?? "").replaceAll('"', '""')}"`).join(",")
+    ).join("\r\n");
+    const url = URL.createObjectURL(new Blob([`\uFEFF${csv}`], { type: "text/csv;charset=utf-8" }));
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = `shaafici-driver-order-totals-${dateValue()}.csv`;
+    link.click();
+    window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+    showToast(`${rows.length.toLocaleString("en")} driver totals exported.`);
   }
 
   function getOrdersForDriver(driver, dateRange = null) {
@@ -5145,7 +5414,7 @@
 
   async function adminDeliverDriverTransfers(orderIds) {
     if (!cloudDeployment || offlineReadOnly || !["owner", "admin"].includes(cloudRole)) {
-      showToast("Only online workspace admins can mark driver transfers delivered.");
+      showToast("Only online owners and branch admins can mark driver transfers delivered.");
       return;
     }
     const uniqueIds = [...new Set(orderIds)];
@@ -5171,8 +5440,8 @@
         const resultById = new Map(results.map((entry) => [entry?.id, entry]));
         batch.forEach((orderId) => {
           const entry = resultById.get(orderId);
-          if (entry?.order && entry.order.id === orderId) {
-            updatedById.set(orderId, entry.order);
+          if (entry?.order && entry.id === orderId) {
+            updatedById.set(orderId, { ...entry.order, id: orderId });
           } else {
             failures.push(`${orderId}: ${entry?.error || "No update result returned."}`);
           }
@@ -5186,6 +5455,7 @@
     if (updatedById.size) {
       orders = loadOrders(orders.map((order) => updatedById.get(order.id) || order));
       updatedById.forEach((_, orderId) => selectedDriverDeliveryOrderIds.delete(orderId));
+      $("#shaafici-driver-delivery-filter").value = "delivered";
       try {
         localStorage.setItem(workspaceLocalStorageKey(STORAGE_KEY), JSON.stringify(orders));
       } catch (error) {
@@ -5210,7 +5480,7 @@
       ? `Marked ${deliveredCount} delivered; ${failures.length} failed: ${failures.join(" | ")}`
       : `Marked ${deliveredCount} transfer${deliveredCount === 1 ? "" : "s"} delivered.`;
     showToast(failures.length
-      ? `${deliveredCount} delivered; ${failures.length} could not be updated.`
+      ? `${deliveredCount} delivered; ${failures.length} failed. ${failures[0].slice(0, 140)}`
       : `${deliveredCount} transfer${deliveredCount === 1 ? "" : "s"} marked delivered.`);
   }
 
@@ -5234,6 +5504,7 @@
       ? `${drivers.length} ${drivers.length === 1 ? "driver" : "drivers"} saved`
       : "No drivers saved yet.";
     renderDriverDirectory();
+    if (!$("#driver-order-totals-panel").hidden) renderDriverOrderTotals();
     if (!$("#shaafici-driver-panel").hidden) renderShaaficiDrivers();
     const suggestions = $("#saved-driver-options");
     if (!suggestions.hidden) renderDriverSuggestions($("#order-driver").value);
@@ -5418,7 +5689,28 @@
   function nextOrderId() {
     const date = dateValue().replaceAll("-", "").slice(2);
     const todayCount = orders.filter((order) => order.id.includes(date)).length + 1;
-    return `AG-${date}-${String(todayCount).padStart(3, "0")}`;
+    const locationCode = {
+      "warehouse-200": "WH200",
+      "warehouse-150": "WH150",
+      "main-branch-store": "MBS",
+      "jjr-store": "JJR",
+      "idc-store": "IDC",
+      "nh-store": "NH",
+      "dum-store": "DUM",
+      "borama-store": "BOR",
+      "elec-store": "ELEC"
+    }[activeLocationId] || "WH200";
+    const uniqueSuffix = Math.random().toString(36).slice(2, 8).toUpperCase().padEnd(6, "0");
+    return `AG-${date}-${locationCode}-${String(todayCount).padStart(3, "0")}-${uniqueSuffix}`;
+  }
+
+  function formatLocationSaveError(error, action) {
+    const code = String(error?.code || "");
+    const message = String(error?.message || "");
+    if (code === "42501" || /row-level security|violates row-level security/i.test(message)) {
+      return new Error(`Could not save ${action}: your account is not allowed to write this branch. Sign out, run the 20261129 location RLS repair in Supabase, and sign back in.`);
+    }
+    return error instanceof Error ? error : new Error(message || `Could not save ${action}.`);
   }
 
   function showToast(message) {
@@ -5874,6 +6166,7 @@
     if (name === "returned-tiles") renderReturnedTiles();
     if (name === "drivers") {
       renderDriverDirectory();
+      if (!$("#driver-order-totals-panel").hidden) renderDriverOrderTotals();
       if (!$("#shaafici-driver-panel").hidden) renderShaaficiDrivers();
     }
     if (name === "overview") renderOverview();
@@ -9015,12 +9308,31 @@
     renderDriverDirectory();
   });
   $("#drivers-directory-search").addEventListener("input", renderDriverDirectory);
+  $("#driver-order-totals-search").addEventListener("input", renderDriverOrderTotals);
+  $("#driver-order-totals-sort").addEventListener("change", renderDriverOrderTotals);
+  $("#export-driver-order-totals").addEventListener("click", exportDriverOrderTotalsCsv);
   $("#show-shaafici-drivers").addEventListener("click", (event) => {
     const button = event.currentTarget;
     const panel = $("#shaafici-driver-panel");
     panel.hidden = !panel.hidden;
     button.setAttribute("aria-expanded", String(!panel.hidden));
-    if (!panel.hidden) renderShaaficiDrivers();
+    if (!panel.hidden) {
+      $("#driver-order-totals-panel").hidden = true;
+      $("#show-driver-order-totals").setAttribute("aria-expanded", "false");
+      renderShaaficiDrivers();
+    }
+  });
+  $("#show-driver-order-totals").addEventListener("click", (event) => {
+    if (cloudRole !== "owner") return;
+    const button = event.currentTarget;
+    const panel = $("#driver-order-totals-panel");
+    panel.hidden = !panel.hidden;
+    button.setAttribute("aria-expanded", String(!panel.hidden));
+    if (!panel.hidden) {
+      $("#shaafici-driver-panel").hidden = true;
+      $("#show-shaafici-drivers").setAttribute("aria-expanded", "false");
+      renderDriverOrderTotals();
+    }
   });
   $("#shaafici-order-previous").addEventListener("click", () => {
     selectedShaaficiOrderIndex = Math.max(0, selectedShaaficiOrderIndex - 1);
@@ -9446,6 +9758,7 @@
     renderUnassignedOrders();
     const isDriver = cloudDeployment && cloudRole === "driver";
     const canManageUsers = cloudDeployment && cloudRole === "owner";
+    const canViewDriverOrderTotals = cloudDeployment && cloudRole === "owner";
     $("#app-shell").hidden = false;
     $("#app-shell").classList.toggle("offline-read-only", offlineReadOnly);
     $("#offline-read-only-banner").hidden = !offlineReadOnly;
@@ -9465,11 +9778,14 @@
     $(".drivers-layout").hidden = isDriver;
     $("#show-shaafici-drivers").hidden = isDriver;
     $("#shaafici-driver-panel").hidden = !isDriver;
+    $("#show-driver-order-totals").hidden = !canViewDriverOrderTotals || isDriver;
+    if (!canViewDriverOrderTotals || isDriver) $("#driver-order-totals-panel").hidden = true;
     $("#drivers-view").classList.toggle("driver-self-view", isDriver);
     $("#shaafici-driver-search-wrap").hidden = isDriver;
     if (isDriver) $("#shaafici-driver-search").value = "";
     $("#shaafici-driver-chooser").setAttribute("aria-label", isDriver ? "Delivery period filters" : "Driver filters and selection");
-    $("#show-shaafici-drivers").setAttribute("aria-expanded", String(isDriver));
+    $("#show-shaafici-drivers").setAttribute("aria-expanded", String(!$("#shaafici-driver-panel").hidden));
+    $("#show-driver-order-totals").setAttribute("aria-expanded", String(!$("#driver-order-totals-panel").hidden));
     $("#drivers-title").textContent = isDriver ? "My deliveries" : "Drivers";
     $("#drivers-view .page-heading .welcome-copy").textContent = isDriver
       ? "Review your assigned transfers and delivery status."

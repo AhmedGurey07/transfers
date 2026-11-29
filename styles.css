@@ -735,6 +735,32 @@ form button { font-size: 12px; }
 }
 #drivers-view .shaafici-driver-search { width: 100%; margin-bottom: 10px; }
 #drivers-view .drivers-directory-panel .table-scroll thead th { position: sticky; top: 0; z-index: 1; }
+.drivers-page-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; }
+.driver-order-totals-panel { margin-top: 17px; }
+.driver-order-total-stats { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; margin-bottom: 16px; }
+.driver-order-total-stats article { min-width: 0; min-height: 112px; padding: 15px 17px; border: 1px solid var(--line); border-radius: 11px; display: grid; align-content: center; gap: 6px; background: linear-gradient(135deg, var(--surface), var(--canvas)); box-shadow: var(--shadow); }
+.driver-order-total-stats article > span { color: var(--muted); font-size: 9px; font-weight: 800; letter-spacing: .8px; text-transform: uppercase; }
+.driver-order-total-stats article > strong { overflow-wrap: anywhere; color: var(--ink); font: 700 22px/1.2 Manrope, sans-serif; }
+.driver-order-total-stats article > small { color: var(--muted); font-size: 9px; }
+.driver-order-totals-toolbar { display: grid; grid-template-columns: minmax(0, 1fr) minmax(170px, 230px) auto; align-items: end; gap: 10px; margin: 0 0 13px; }
+.driver-order-totals-toolbar .search-box { width: 100%; max-width: none; margin: 0; }
+.driver-order-totals-sort { display: grid; gap: 5px; color: var(--muted); font-size: 8px; font-weight: 800; letter-spacing: .65px; text-transform: uppercase; }
+.driver-order-totals-sort select { width: 100%; height: 38px; padding: 0 10px; border: 1px solid var(--line); border-radius: 7px; color: var(--ink-soft); background: var(--surface); font: inherit; font-size: 10px; letter-spacing: 0; text-transform: none; }
+#driver-order-totals-table .table-scroll { max-height: min(65vh, 680px); overflow: auto; overscroll-behavior: contain; scrollbar-width: thin; }
+#driver-order-totals-table table { display: table; width: max-content; min-width: 1450px; border-collapse: separate; border-spacing: 0; }
+#driver-order-totals-table thead { display: table-header-group; }
+#driver-order-totals-table thead th { position: sticky; top: 0; z-index: 2; padding-top: 13px; padding-bottom: 13px; color: var(--green-dark); background: var(--surface-raised, #f2f7f3); text-transform: uppercase; }
+#driver-order-totals-table tbody { display: table-row-group; }
+#driver-order-totals-table tbody tr { display: table-row; background: var(--surface); }
+#driver-order-totals-table tbody tr:nth-child(even) { background: var(--canvas); }
+#driver-order-totals-table tbody tr:hover { background: var(--green-light); }
+#driver-order-totals-table tbody td { display: table-cell; padding: 12px 14px; white-space: nowrap; background: transparent; }
+#driver-order-totals-table tbody td::before { display: none; content: none; }
+#driver-order-totals-table tbody td:nth-child(n+3) { text-align: center; font-variant-numeric: tabular-nums; }
+#driver-order-totals-table tbody td:nth-child(3) { color: var(--ink); font-weight: 800; }
+#driver-order-totals-table tbody td.has-orders { color: var(--green-dark); font-weight: 700; }
+#driver-order-totals-table tbody td.zero-orders { color: var(--muted); }
+.driver-order-totals-panel .empty-state { margin-top: 10px; }
 #drivers-view .shaafici-driver-options { padding-right: 4px; }
 .shaafici-driver-panel { margin-top: 17px; }
 .drivers-order-browser { display: grid; grid-template-columns: minmax(230px,.7fr) minmax(0,1.5fr); gap: 16px; align-items: start; }
@@ -1257,6 +1283,12 @@ form .auth-field input::placeholder {
   .main-content { padding-bottom: 8px; }
   .page-heading { flex-direction: column; align-items: stretch; }
   .page-heading > .button { align-self: flex-start; min-height: 44px; font-size: 11px; }
+  .drivers-page-actions { justify-content: flex-start; }
+  .drivers-page-actions .button { min-height: 44px; font-size: 11px; }
+  .driver-order-total-stats { grid-template-columns: 1fr; gap: 8px; }
+  .driver-order-total-stats article { min-height: 88px; }
+  .driver-order-totals-toolbar { grid-template-columns: 1fr; align-items: stretch; }
+  .driver-order-totals-toolbar .button { width: 100%; }
   .catalog-actions {
     width: 100%;
     display: grid;

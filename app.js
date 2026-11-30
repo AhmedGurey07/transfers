@@ -1283,7 +1283,7 @@
     $("#catalog-adjust-product-label").textContent = `${direction > 0 ? "Adding to" : "Subtracting from"} ${item.product}`;
     $("#catalog-adjust-form").dataset.direction = String(direction);
     $("#catalog-adjust-amount").value = "";
-    $("#catalog-adjust-date").value = dateValue();
+    $("#catalog-adjust-date").value = dateTimeLocalValue();
     const sourceLocations = [...new Set([
       "Partners/Vendors",
       ...orders.map((order) => String(order.branch || "").trim()),
@@ -1427,12 +1427,7 @@
 
   function returnedTileDate(value) {
     if (!value) return "—";
-    const date = /^\d{4}-\d{2}-\d{2}$/.test(value)
-      ? new Date(`${value}T12:00:00`)
-      : new Date(value);
-    return Number.isNaN(date.getTime())
-      ? value
-      : new Intl.DateTimeFormat("en", { dateStyle: "medium" }).format(date);
+    return formatDate(value);
   }
 
   function normalizeReturnedTileBranch(value) {
@@ -1580,8 +1575,8 @@
     $("#return-driver").value = formValue(normalizeReturnedTileDriver(entry.driver));
     $("#return-cartons").value = String(entry.cartons ?? 0);
     $("#return-firi").value = String(entry.firi ?? 0);
-    $("#return-delivered-date").value = formValue(returnedTileWorkbookDate(entry.returnedDate));
-    $("#return-date").value = formValue(returnedTileWorkbookDate(entry.deliveredDate));
+    $("#return-delivered-date").value = dateTimeInputValue(formValue(returnedTileWorkbookDate(entry.returnedDate)));
+    $("#return-date").value = dateTimeInputValue(formValue(returnedTileWorkbookDate(entry.deliveredDate)));
     $("#return-returned-by").value = formValue(entry.returnedBy);
     $("#save-returned-tile").textContent = "Save changes";
     $("#cancel-returned-tile-edit").hidden = false;
@@ -1597,8 +1592,8 @@
     $(".returned-taken-details").hidden = true;
     $("#return-cartons").value = "0";
     $("#return-firi").value = "0";
-    $("#return-delivered-date").value = dateValue();
-    $("#return-date").value = dateValue();
+    $("#return-delivered-date").value = dateTimeLocalValue();
+    $("#return-date").value = dateTimeLocalValue();
     $("#returned-tile-form-title").textContent = "Register a returned tile";
     $("#save-returned-tile").textContent = "Save return";
     $("#cancel-returned-tile-edit").hidden = true;
@@ -1727,33 +1722,39 @@
 
   function returnedTileWorkbookDate(value) {
     if (value instanceof Date && !Number.isNaN(value.getTime())) {
-      return [
-        value.getFullYear(),
-        String(value.getMonth() + 1).padStart(2, "0"),
-        String(value.getDate()).padStart(2, "0")
-      ].join("-");
+      return dateTimeLocalValue(value);
     }
     if (typeof value === "number" && value > 20000 && value < 100000) {
       const date = window.XLSX.SSF.parse_date_code(value);
       if (date) {
-        return [
+        const dateTime = [
           date.y,
           String(date.m).padStart(2, "0"),
-          String(date.d).padStart(2, "0")
-        ].join("-");
+          String(date.d).padStart(2, "0"),
+          "T",
+          String(date.H || 0).padStart(2, "0"),
+          ":",
+          String(date.M || 0).padStart(2, "0")
+        ].join("");
+        return dateTime;
       }
     }
     const text = returnedTileWorkbookCellText(value);
-    const match = text.match(/^(?:[A-Za-z]+,\s*)?(\d{1,2})\s*-\s*(\d{1,2})\s*-\s*(\d{4})$/);
+    const match = text.match(/^(?:[A-Za-z]+,\s*)?(\d{1,2})\s*-\s*(\d{1,2})\s*-\s*(\d{4})(?:[ T](\d{1,2}):(\d{2})(?::(\d{2}))?\s*(AM|PM)?)?$/i);
     if (!match) return text;
-    const [, dayText, monthText, yearText] = match;
+    const [, dayText, monthText, yearText, hourText, minuteText, , meridiem] = match;
     const day = Number(dayText);
     const month = Number(monthText);
     const year = Number(yearText);
     const date = new Date(year, month - 1, day);
-    return date.getFullYear() === year && date.getMonth() === month - 1 && date.getDate() === day
-      ? `${year}-${String(month).padStart(2, "0")}-${String(day).padStart(2, "0")}`
-      : text;
+    if (date.getFullYear() !== year || date.getMonth() !== month - 1 || date.getDate() !== day) return text;
+    const hour = hourText ? Number(hourText) : 0;
+    const minute = minuteText ? Number(minuteText) : 0;
+    if (minute > 59 || hour > (meridiem ? 12 : 23)) return text;
+    const normalizedHour = meridiem
+      ? hour % 12 + (meridiem.toLocaleUpperCase() === "PM" ? 12 : 0)
+      : hour;
+    return `${year}-${String(month).padStart(2, "0")}-${String(day).padStart(2, "0")}T${String(normalizedHour).padStart(2, "0")}:${String(minute).padStart(2, "0")}`;
   }
 
   async function readReturnedTileWorkbook(file) {
@@ -4657,7 +4658,7 @@
   function getDriverDateRange() {
     const period = $("#shaafici-driver-period").value;
     const dateInput = $("#shaafici-driver-date");
-    if (!dateInput.value) dateInput.value = dateValue();
+    if (!dateInput.value) dateInput.value = dateTimeLocalValue();
     dateInput.disabled = period === "all";
 
     if (period === "all") {
@@ -4665,38 +4666,35 @@
       return null;
     }
 
-    const referenceDate = new Date(`${dateInput.value}T00:00:00`);
+    const referenceDateTime = dateTimeInputValue(dateInput.value) || dateTimeLocalValue();
+    dateInput.value = referenceDateTime;
+    const referenceDate = new Date(referenceDateTime);
     const start = new Date(referenceDate);
+    start.setHours(0, 0, 0, 0);
     const end = new Date(referenceDate);
     if (period === "week") {
       const daysSinceMonday = (start.getDay() + 6) % 7;
       start.setDate(start.getDate() - daysSinceMonday);
-      end.setTime(start.getTime());
-      end.setDate(start.getDate() + 6);
     } else if (period === "month") {
       start.setDate(1);
-      end.setFullYear(end.getFullYear(), end.getMonth() + 1, 0);
     } else if (period === "year") {
       start.setMonth(0, 1);
-      end.setMonth(11, 31);
     }
 
-    const range = { startDate: dateValue(start), endDate: dateValue(end) };
+    const range = { startDate: dateTimeLocalValue(start), endDate: dateTimeLocalValue(end) };
     const rangeLabel = period === "day"
-      ? `Orders on ${formatDate(range.startDate)}`
+      ? `Orders through ${formatDate(range.endDate)}`
       : period === "week"
-        ? `Week of ${formatDate(range.startDate)} – ${formatDate(range.endDate)}`
+        ? `Week of ${formatDate(range.startDate)} through ${formatDate(range.endDate)}`
         : period === "month"
-          ? `Orders in ${referenceDate.toLocaleDateString("en", { month: "long", year: "numeric" })}`
-          : `Orders in ${referenceDate.getFullYear()}`;
+          ? `Month to ${formatDate(range.endDate)}`
+          : `Year to ${formatDate(range.endDate)}`;
     $("#shaafici-driver-period-summary").textContent = rangeLabel;
     return range;
   }
 
   function getOrderDateForDriverFilter(order) {
-    if (/^\d{4}-\d{2}-\d{2}$/.test(order.date)) return order.date;
-    const createdAt = Number(order.createdAt);
-    return createdAt ? dateValue(new Date(createdAt)) : "";
+    return orderDateTimeKey(order);
   }
 
   async function loadOwnerDriverOrderSummaries() {
@@ -4968,7 +4966,7 @@
         || Boolean(driverPhone && orderPhone === driverPhone);
       if (!assignedToDriver || !dateRange) return assignedToDriver;
       const orderDate = getOrderDateForDriverFilter(order);
-      return orderDate >= dateRange.startDate && orderDate <= dateRange.endDate;
+      return matchesDateTimeRange(orderDate, dateRange.startDate, dateRange.endDate);
     }).sort((left, right) =>
       Number(Boolean(right.priority)) - Number(Boolean(left.priority))
       || (Number(right.createdAt) || 0) - (Number(left.createdAt) || 0)
@@ -5011,9 +5009,9 @@
     driverOrders.forEach((order) => {
       const branch = String(order.branch || "").trim() || "Unassigned";
       branchOrders.set(branch, (branchOrders.get(branch) || 0) + 1);
-      const orderDate = getOrderDateForDriverFilter(order);
-      if (orderDate) {
-        dailyOrders.set(orderDate, (dailyOrders.get(orderDate) || 0) + 1);
+      const orderDay = dateTimeDay(getOrderDateForDriverFilter(order));
+      if (orderDay) {
+        dailyOrders.set(orderDay, (dailyOrders.get(orderDay) || 0) + 1);
       }
     });
     const dailyActivity = new Map([...dailyOrders.entries()]
@@ -5656,6 +5654,41 @@
     return localDate.toISOString().slice(0, 10);
   }
 
+  function dateTimeLocalValue(date = new Date()) {
+    if (!(date instanceof Date) || Number.isNaN(date.getTime())) return "";
+    const localDate = new Date(date.getTime() - date.getTimezoneOffset() * 60000);
+    return localDate.toISOString().slice(0, 16);
+  }
+
+  function dateTimeInputValue(value) {
+    if (value instanceof Date) return dateTimeLocalValue(value);
+    const text = String(value ?? "").trim();
+    if (!text) return "";
+    if (/^\d{4}-\d{2}-\d{2}$/.test(text)) return `${text}T00:00`;
+    const date = new Date(text);
+    return Number.isNaN(date.getTime()) ? "" : dateTimeLocalValue(date);
+  }
+
+  function dateTimeTimestamp(value) {
+    const dateTime = dateTimeInputValue(value);
+    return dateTime ? new Date(dateTime).getTime() : NaN;
+  }
+
+  function matchesDateTimeRange(value, from = "", to = "") {
+    if (!from && !to) return true;
+    const timestamp = dateTimeTimestamp(value);
+    if (!Number.isFinite(timestamp)) return false;
+    const start = from ? dateTimeTimestamp(from) : -Infinity;
+    const end = to ? dateTimeTimestamp(to) + 60000 : Infinity;
+    return Number.isFinite(start) || start === -Infinity
+      ? timestamp >= start && timestamp < end
+      : false;
+  }
+
+  function dateTimeDay(value) {
+    return dateTimeInputValue(value).slice(0, 10);
+  }
+
   function orderStatusStartDate(order) {
     const statusChange = [...(order.history || [])].reverse()
       .find((entry) => entry.action === "Status changed");
@@ -5731,8 +5764,14 @@
 
   function formatDate(value) {
     if (!value) return "—";
-    const date = new Date(`${value}T00:00:00`);
-    return new Intl.DateTimeFormat("en", { day: "2-digit", month: "short", year: "numeric" }).format(date);
+    const text = String(value);
+    const dateTime = dateTimeInputValue(value);
+    if (!dateTime) return text;
+    const date = new Date(dateTime);
+    const options = /[T ]\d{2}:\d{2}/.test(text)
+      ? { dateStyle: "medium", timeStyle: "short" }
+      : { day: "2-digit", month: "short", year: "numeric" };
+    return new Intl.DateTimeFormat("en", options).format(date);
   }
 
   function nextOrderId() {
@@ -6155,7 +6194,7 @@
       form.elements.customer.value = imported.customer;
       form.elements.branch.value = imported.branch || "";
       form.elements.transferId.value = imported.transferId || "";
-      form.elements.date.value = imported.date;
+      form.elements.date.value = dateTimeInputValue(imported.date);
       form.elements.driver.value = imported.driver;
       form.elements.driverPhone.value = imported.driverPhone || "";
       renderCreatedByOptions(imported.preparedBy || currentPreparedBy);
@@ -7587,7 +7626,7 @@
       <td><span class="order-number">${escapeAttribute(order.id)}</span>${order.priority ? '<span class="order-priority-badge">PRIORITY</span>' : ""}</td>
       <td class="customer-cell">${escapeAttribute(order.customer)}${overdue ? '<small class="overdue-label">OVERDUE</small>' : ""}</td>
       <td>${escapeAttribute(order.transferId || "—")}</td>
-      <td>${formatDate(orderDateKey(order))}</td>
+      <td>${formatDate(orderDateDisplayValue(order))}</td>
       <td><button class="status-pill status-${statusClass(status)}" type="button" aria-label="Change status for ${escapeAttribute(order.id)}" title="Click to change status">${escapeAttribute(status)}</button>${approvalNotice ? `<small class="approval-state">${escapeAttribute(approvalNotice)}</small>` : ""}${deliveryRecipientNotice}</td>
       <td class="row-actions"><button class="icon-button" type="button" aria-label="Open order ${escapeAttribute(order.id)}" title="Open order">↗</button><button class="order-action-button" type="button" data-action="history" aria-label="View history for ${escapeAttribute(order.id)}">History</button><button class="order-action-button order-delete-button" type="button" data-action="delete" aria-label="Delete order ${escapeAttribute(order.id)}">Delete</button></td>`;
     row.addEventListener("click", (event) => {
@@ -7616,7 +7655,7 @@
       <td><span class="order-number">${escapeAttribute(order.id)}</span></td>
       <td class="customer-cell">${escapeAttribute(order.customer)}</td>
       <td>${escapeAttribute(order.driver || "—")}</td>
-      <td>${formatDate(orderDateKey(order))}</td>
+      <td>${formatDate(orderDateDisplayValue(order))}</td>
       <td class="driver-note-content">${escapeAttribute(String(order.deliveryNote || "").trim())}</td>
       <td class="row-actions"><button class="icon-button" type="button" aria-label="Open order ${escapeAttribute(order.id)}" title="Open order">↗</button></td>`;
     row.addEventListener("click", (event) => {
@@ -7652,10 +7691,22 @@
   }
 
   function orderDateKey(order) {
-    const savedDate = String(order.date || "");
-    if (/^\d{4}-\d{2}-\d{2}$/.test(savedDate)) return savedDate;
+    const savedDate = dateTimeDay(order.date);
+    if (savedDate) return savedDate;
     const createdAt = Number(order.createdAt) || 0;
     return createdAt ? dateValue(new Date(createdAt)) : "";
+  }
+
+  function orderDateTimeKey(order) {
+    const savedDate = dateTimeInputValue(order.date);
+    if (savedDate) return savedDate;
+    const createdAt = Number(order.createdAt) || 0;
+    return createdAt ? dateTimeLocalValue(new Date(createdAt)) : "";
+  }
+
+  function orderDateDisplayValue(order) {
+    const savedDate = String(order.date || "").trim();
+    return /^\d{4}-\d{2}-\d{2}$/.test(savedDate) ? savedDate : orderDateTimeKey(order);
   }
 
   function countOrdersForSelectedDates(orderList = orders) {
@@ -7664,10 +7715,10 @@
     const to = $("#order-date-to-filter").value;
     return orderList.filter((order) => {
       if (order.deletedAt) return false;
-      const date = orderDateKey(order);
-      return (!exactDate || date === exactDate)
-        && (!from || date >= from)
-        && (!to || date <= to);
+      const dateTime = orderDateTimeKey(order);
+      return exactDate
+        ? matchesDateTimeRange(dateTime, exactDate, exactDate)
+        : matchesDateTimeRange(dateTime, from, to);
     }).length;
   }
 
@@ -7700,16 +7751,18 @@
   }
 
   function overviewDateRange(period, selectedDate) {
-    const date = new Date(`${selectedDate}T00:00:00`);
-    let start = selectedDate;
+    const selectedDateTime = dateTimeInputValue(selectedDate) || dateTimeLocalValue();
+    const date = new Date(selectedDateTime);
+    let start = new Date(date);
+    start.setHours(0, 0, 0, 0);
     if (period === "week") {
-      start = dateValue(new Date(date.getFullYear(), date.getMonth(), date.getDate() - ((date.getDay() + 6) % 7)));
+      start = new Date(date.getFullYear(), date.getMonth(), date.getDate() - ((date.getDay() + 6) % 7));
     } else if (period === "month") {
-      start = dateValue(new Date(date.getFullYear(), date.getMonth(), 1));
+      start = new Date(date.getFullYear(), date.getMonth(), 1);
     } else if (period === "year") {
-      start = dateValue(new Date(date.getFullYear(), 0, 1));
+      start = new Date(date.getFullYear(), 0, 1);
     }
-    return { start, end: selectedDate };
+    return { start: dateTimeLocalValue(start), end: selectedDateTime };
   }
 
   function renderOverviewChart(target, empty, values, unit, limit = 5) {
@@ -7750,13 +7803,12 @@
   function renderOverviewAnalytics(activeOrders) {
     const period = $("#overview-period").value;
     const dateInput = $("#overview-date");
-    if (!dateInput.value) dateInput.value = dateValue();
+    if (!dateInput.value) dateInput.value = dateTimeLocalValue();
     const selectedDate = dateInput.value;
     const range = overviewDateRange(period, selectedDate);
     const matchingOrders = activeOrders.filter((order) =>
       normalizeOrderStatus(order.status) !== "Cancelled"
-      && typeof order.date === "string"
-      && order.date >= range.start && order.date <= range.end
+      && matchesDateTimeRange(orderDateTimeKey(order), range.start, range.end)
     );
     const productOrders = new Map();
     const branchOrders = new Map();
@@ -8012,11 +8064,11 @@
     $("#nav-order-count").textContent = String(countOrdersForSelectedDates());
     const filtered = orders.filter((order) => {
       if (order.deletedAt) return false;
-      const orderDate = orderDateKey(order);
+      const orderDateTime = orderDateTimeKey(order);
       return (status === "all" || (status === "__overdue__" ? isOrderOverdue(order) : normalizeOrderStatus(order.status) === status))
-        && (!exactDate || orderDate === exactDate)
-        && (!from || orderDate >= from)
-        && (!to || orderDate <= to)
+        && (exactDate
+          ? matchesDateTimeRange(orderDateTime, exactDate, exactDate)
+          : matchesDateTimeRange(orderDateTime, from, to))
         && (!branch || String(order.branch || "").toLocaleLowerCase().includes(branch))
         && (!driver || String(order.driver || "").toLocaleLowerCase().includes(driver))
         && [
@@ -8062,11 +8114,14 @@
         dateButton.textContent = formatDate(date);
         dateButton.title = `Show only orders from ${formatDate(date)}`;
         dateButton.setAttribute("aria-label", `Show only orders from ${formatDate(date)}`);
-        dateButton.setAttribute("aria-pressed", String(exactDate === date));
+        dateButton.setAttribute("aria-pressed", String(
+          exactDate && dateTimeDay(exactDate) === date
+          || from && to && dateTimeDay(from) === date && dateTimeDay(to) === date
+        ));
         dateButton.addEventListener("click", () => {
-          $("#order-date-filter").value = date;
-          $("#order-date-from-filter").value = "";
-          $("#order-date-to-filter").value = "";
+          $("#order-date-filter").value = "";
+          $("#order-date-from-filter").value = `${date}T00:00`;
+          $("#order-date-to-filter").value = `${date}T23:59`;
           renderAllOrders();
         });
         groupContent.append(dateButton);
@@ -8262,7 +8317,7 @@
     const to = $("#report-date-to").value;
     const productQuery = $("#report-product-filter").value.trim().toLocaleLowerCase();
     const branchQuery = $("#report-branch-filter").value.trim().toLocaleLowerCase();
-    const matchesDate = (date) => (!from || date >= from) && (!to || date <= to);
+    const matchesDate = (date) => matchesDateTimeRange(date, from, to);
     const rows = [];
     const orderIds = new Set();
     const transferIds = new Set();
@@ -8322,7 +8377,7 @@
     $("#report-returned-quantity").textContent = `${formatCatalogNumber(returnedCartons)} / ${formatCatalogNumber(returnedFiri)}`;
     const tableRows = reportRows.map((entry) => {
       const row = document.createElement("tr");
-      [entry.type, entry.date, entry.reference, entry.branch || "—", entry.product || "—", entry.quantity, entry.unit]
+      [entry.type, formatDate(entry.date), entry.reference, entry.branch || "—", entry.product || "—", entry.quantity, entry.unit]
         .forEach((value) => {
           const cell = document.createElement("td");
           cell.textContent = value;
@@ -8459,7 +8514,7 @@
         };
       }).filter(Boolean));
     const entries = [...structuredEntries, ...legacyEntries].filter((entry) =>
-        (!selectedDate || dateValue(new Date(entry.timestamp)) === selectedDate)
+        (!selectedDate || matchesDateTimeRange(new Date(entry.timestamp), selectedDate, selectedDate))
         && `${entry.orderId} ${entry.transferId || ""} ${entry.customer} ${entry.productId}`.toLowerCase().includes(query)
       ).sort((a, b) => b.timestamp - a.timestamp);
     const rows = entries.map((entry) => {
@@ -8899,7 +8954,7 @@
     clearPdfImportStatus();
     converterPinnedOpen = false;
     form.elements.preparedBy.value = currentPreparedBy;
-    $("#order-date").value = dateValue();
+    $("#order-date").value = dateTimeLocalValue();
     $("#category-select").value = categories[0];
     itemsBody.replaceChildren();
     createItemRow();
@@ -8950,7 +9005,7 @@
     form.elements.branch.value = order.branch || "";
     form.elements.category.value = order.category;
     form.elements.transferId.value = order.transferId || "";
-    form.elements.date.value = order.date;
+    form.elements.date.value = dateTimeInputValue(order.date) || dateTimeLocalValue();
     form.elements.driver.value = order.driver || "";
     form.elements.driverPhone.value = order.driverPhone || "";
     renderCreatedByOptions(order.preparedBy || currentPreparedBy);
@@ -9934,9 +9989,9 @@
     }
     $("#scheduled-report-frequency").value = scheduledReportFrequency;
     renderSavedDrivers();
-    $("#order-date").value = dateValue();
-    $("#return-delivered-date").value = dateValue();
-    $("#return-date").value = dateValue();
+    $("#order-date").value = dateTimeLocalValue();
+    $("#return-delivered-date").value = dateTimeLocalValue();
+    $("#return-date").value = dateTimeLocalValue();
     renderReturnedTiles();
     if (!itemsBody.children.length) createItemRow();
     updateConverterVisibility();

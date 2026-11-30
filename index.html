@@ -7,12 +7,12 @@
   <link rel="manifest" href="manifest.webmanifest?v=202611232334">
   <link rel="icon" type="image/png" sizes="512x512" href="shaafici-app-icon.png?v=202611232259">
   <title>SHAAFICI — Order Desk</title>
-  <link rel="stylesheet" href="styles.css?v=web-29">
+  <link rel="stylesheet" href="styles.css?v=web-30">
   <script src="supabase-config.js"></script>
   <script src="products.js" defer></script>
   <script src="vendor/pdfjs/pdf.min.js" defer></script>
   <script src="vendor/html2canvas/html2canvas.min.js" defer></script>
-  <script src="app.js?v=web-29" defer></script>
+  <script src="app.js?v=web-30" defer></script>
 </head>
 <body>
   <section class="auth-gate" id="app-update-gate" aria-labelledby="app-update-title" hidden>
@@ -157,7 +157,7 @@
           <div class="analytics-heading">
             <div><p class="eyebrow">ORDER INSIGHTS</p><h2 id="overview-analytics-title">Product sales and branch activity</h2><p class="welcome-copy" id="overview-analytics-period"></p></div>
             <div class="overview-analytics-filters">
-              <label class="overview-date-filter"><span>Date</span><input id="overview-date" type="date"></label>
+              <label class="overview-date-filter"><span>Date and time</span><input id="overview-date" type="datetime-local"></label>
               <label class="overview-period-filter"><span>Period</span><select id="overview-period"><option value="day">Day</option><option value="week">Week</option><option value="month">Month</option><option value="year">Year</option></select></label>
             </div>
           </div>
@@ -190,9 +190,9 @@
           <label class="filter-select"><span class="sr-only">Filter by status</span><select id="status-filter"><option value="all">All statuses</option><option value="Pending">Pending</option><option value="In progress">In progress</option><option value="Delivered">Delivered</option><option value="Cancelled">Cancelled</option><option value="__overdue__">Overdue</option></select></label>
           <label class="filter-select"><span class="sr-only">Filter by branch</span><input id="order-branch-filter" type="search" placeholder="Branch"></label>
           <label class="filter-select"><span class="sr-only">Filter by driver</span><input id="order-driver-filter" type="search" placeholder="Driver"></label>
-          <label class="filter-select order-date-filter-field"><span>DATE</span><input id="order-date-filter" type="date" aria-label="Show orders for a specific date" title="Show orders for one date"></label>
-          <label class="filter-select order-date-filter-field"><span>FROM</span><input id="order-date-from-filter" type="date" aria-label="Show orders from this date"></label>
-          <label class="filter-select order-date-filter-field"><span>TO</span><input id="order-date-to-filter" type="date" aria-label="Show orders through this date"></label>
+          <label class="filter-select order-date-filter-field"><span>DATE / TIME</span><input id="order-date-filter" type="datetime-local" aria-label="Show orders for a specific date and time" title="Show orders for one date and time"></label>
+          <label class="filter-select order-date-filter-field"><span>FROM</span><input id="order-date-from-filter" type="datetime-local" aria-label="Show orders from this date and time"></label>
+          <label class="filter-select order-date-filter-field"><span>TO</span><input id="order-date-to-filter" type="datetime-local" aria-label="Show orders through this date and time"></label>
           <button class="button button-secondary order-date-reset" id="clear-order-date-filters" type="button" aria-label="Clear date filters">All dates</button>
         </div>
         <section class="panel location-review-panel" id="unassigned-orders-panel" hidden>
@@ -242,7 +242,7 @@
           <div class="panel-heading"><div><div><h2>Adjust product quantity</h2><p id="catalog-adjust-product-label"></p></div></div></div>
           <div class="field-grid">
             <label class="field"><span>Amount <i>*</i></span><input id="catalog-adjust-amount" type="number" min="0.01" step="any" required></label>
-            <label class="field"><span>Date <i>*</i></span><input id="catalog-adjust-date" type="date" required></label>
+            <label class="field"><span>Date and time <i>*</i></span><input id="catalog-adjust-date" type="datetime-local" required></label>
             <label class="field" id="catalog-adjust-from-field"><span>From <i>*</i></span><select id="catalog-adjust-from" required></select></label>
             <label class="field" id="catalog-adjust-other-from-field" hidden><span>Other source <i>*</i></span><input id="catalog-adjust-other-from" maxlength="120" placeholder="Enter source location"></label>
             <label class="field" id="catalog-adjust-to-field"><span>To</span><input id="catalog-adjust-to" value="WH2/Warehouse 200k" readonly></label>
@@ -269,13 +269,13 @@
             <label class="field"><span>FIRI</span><input id="return-firi" type="number" min="0" step="any" value="0" required></label>
             <fieldset class="returned-delivered-details">
               <legend>Returned details</legend>
-              <label class="field"><span>Returned date</span><input id="return-delivered-date" type="date"></label>
+              <label class="field"><span>Returned date and time</span><input id="return-delivered-date" type="datetime-local"></label>
               <label class="field"><span>Returned driver</span><input id="return-driver" list="returned-tile-drivers" maxlength="120"></label>
             </fieldset>
             <fieldset class="returned-taken-details" hidden>
               <legend>Taken details</legend>
               <label class="field"><span>Taken by</span><input id="return-returned-by" maxlength="120"></label>
-              <label class="field"><span>Taken date</span><input id="return-date" type="date"></label>
+              <label class="field"><span>Taken date and time</span><input id="return-date" type="datetime-local"></label>
             </fieldset>
           </div>
           <div class="form-actions"><span class="auth-status" id="returned-tile-status" role="status" aria-live="polite"></span><div><button class="button button-quiet" id="cancel-returned-tile-edit" type="button" hidden>Cancel edit</button><button class="button button-primary" id="save-returned-tile" type="submit">Save return</button></div></div>
@@ -299,8 +299,8 @@
       <section class="view" id="reports-view" aria-labelledby="reports-title">
         <div class="page-heading"><div><p class="eyebrow">WORKSPACE REPORTS</p><h1 id="reports-title">Reports</h1><p class="welcome-copy">Summarize orders, transfers, returns, and quantities by date, product, or branch.</p></div><button class="button button-secondary" type="button" id="export-report">Export CSV</button></div>
         <div class="report-filters panel">
-          <label class="field"><span>From</span><input id="report-date-from" type="date"></label>
-          <label class="field"><span>To</span><input id="report-date-to" type="date"></label>
+          <label class="field"><span>From date and time</span><input id="report-date-from" type="datetime-local"></label>
+          <label class="field"><span>To date and time</span><input id="report-date-to" type="datetime-local"></label>
           <label class="field"><span>Product contains</span><input id="report-product-filter" type="search" placeholder="Any product"></label>
           <label class="field"><span>Branch contains</span><input id="report-branch-filter" type="search" placeholder="Any branch"></label>
           <button class="button button-secondary" type="button" id="report-clear-filters">Clear filters</button>
@@ -323,7 +323,7 @@
 
       <section class="view" id="transfer-history-view" aria-labelledby="transfer-history-title">
         <div class="page-heading"><div><p class="eyebrow">WAREHOUSE QUANTITY AUDIT</p><h1 id="transfer-history-title">Transfer history</h1><p class="welcome-copy">See how every saved transfer changed the product quantities.</p></div></div>
-        <div class="filter-bar"><label class="search-box"><span>⌕</span><input id="transfer-history-search" type="search" placeholder="Search transfer, product, or customer" aria-label="Search transfer history"></label><label class="date-filter-field">DATE<input id="transfer-history-date" type="date" aria-label="Filter transfer history by date"></label><button class="button button-quiet" type="button" id="transfer-history-clear-date">Clear date</button></div>
+        <div class="filter-bar"><label class="search-box"><span>⌕</span><input id="transfer-history-search" type="search" placeholder="Search transfer, product, or customer" aria-label="Search transfer history"></label><label class="date-filter-field">DATE / TIME<input id="transfer-history-date" type="datetime-local" aria-label="Filter transfer history by date and time"></label><button class="button button-quiet" type="button" id="transfer-history-clear-date">Clear date</button></div>
         <div class="table-card"><div class="table-scroll"><table><thead><tr><th>WHEN</th><th>TRANSFER</th><th>CUSTOMER</th><th>PRODUCT ID</th><th>ORDERED</th><th>TAKEN</th><th>R/QUANTITY</th><th>UOM/N</th><th>STS</th><th><span class="sr-only">Actions</span></th></tr></thead><tbody id="transfer-history"></tbody></table></div><div class="empty-state" id="transfer-history-empty"><span class="empty-icon">↔</span><strong>No transfer history yet</strong><span>Saved transfers that update catalog quantities will appear here.</span></div></div>
       </section>
 
@@ -431,7 +431,7 @@
                   <label class="field"><span>Branch</span><input name="branch" maxlength="80" placeholder="Branch name"></label>
                   <input name="category" id="category-select" type="hidden" value="Tiles &amp; marble">
                   <label class="field"><span>Transfer ID</span><input name="transferId" maxlength="50" placeholder="e.g. JJY/INT/10024"></label>
-                  <label class="field"><span>Order date <i>*</i></span><input name="date" id="order-date" type="date" required></label>
+                  <label class="field"><span>Order date and time <i>*</i></span><input name="date" id="order-date" type="datetime-local" required></label>
                   <div class="field"><label for="order-driver">Delivered by</label><div class="driver-autocomplete"><input name="driver" id="order-driver" maxlength="80" placeholder="Enter or select a driver" autocomplete="off" aria-autocomplete="list" aria-controls="saved-driver-options" aria-expanded="false"><div id="saved-driver-options" class="driver-suggestions" role="listbox" aria-label="Saved drivers" hidden></div></div><label for="driver-phone">Phone number</label><input name="driverPhone" id="driver-phone" type="tel" maxlength="30" placeholder="Driver phone number"></div>
                   <details class="field-wide drivers-manager">
                     <summary>Drivers</summary>
@@ -572,7 +572,7 @@
             <section class="driver-chooser-panel" id="shaafici-driver-chooser" aria-label="Driver filters and selection">
               <div class="driver-period-controls">
                 <label class="driver-period-field"><span>COUNT BY</span><select id="shaafici-driver-period"><option value="all">All time</option><option value="day">Day</option><option value="week">Week</option><option value="month">Month</option><option value="year">Year</option></select></label>
-                <label class="driver-period-field"><span>REFERENCE DATE</span><input id="shaafici-driver-date" type="date" disabled></label>
+                <label class="driver-period-field"><span>REFERENCE DATE AND TIME</span><input id="shaafici-driver-date" type="datetime-local" disabled></label>
               </div>
               <p class="driver-period-summary" id="shaafici-driver-period-summary">All time</p>
               <label class="search-box shaafici-driver-search" id="shaafici-driver-search-wrap">

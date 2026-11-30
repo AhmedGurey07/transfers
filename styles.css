@@ -433,7 +433,7 @@ form button { font-size: 12px; }
 .search-box input { width: 100%; min-width: 0; border: 0; outline: 0; color: var(--ink); background: transparent; font-size: 10px; }
 .search-box input::placeholder { color: #a0a89f; }
 .filter-select select { height: 100%; min-width: 120px; border: 0; outline: 0; padding: 0 28px 0 10px; color: #667166; background: transparent; font-size: 10px; }
-.filter-select input[type="datetime-local"] { height: 100%; min-width: 176px; border: 0; outline: 0; padding: 0 10px; color: #667166; background: transparent; font: inherit; font-size: 10px; }
+.filter-select input[type="datetime-local"], .filter-select input[type="date"] { height: 100%; min-width: 120px; border: 0; outline: 0; padding: 0 10px; color: #667166; background: transparent; font: inherit; font-size: 10px; }
 .date-filter-field { height: 36px; display: flex; align-items: center; gap: 7px; padding: 0 9px; border: 1px solid #e3e8e1; border-radius: 6px; color: #8a9689; background: #fff; font-size: 8px; font-weight: 700; letter-spacing: .6px; }
 .date-filter-field input { min-width: 176px; border: 0; outline: 0; color: #667166; background: transparent; font: inherit; font-size: 10px; font-weight: 400; letter-spacing: 0; }
 .heading-dot { color: #c3ccc2; }
@@ -1124,7 +1124,8 @@ form .auth-field input::placeholder {
 .order-filters .filter-select input[type="search"] { width: 125px; }
 .order-date-filter-field { gap: 5px; padding-left: 9px; }
 .order-date-filter-field > span:not(.sr-only) { color: #899389; font-size: 8px; font-weight: 800; letter-spacing: .45px; }
-.order-date-filter-field input[type="datetime-local"] { min-width: 176px; padding-left: 3px; }
+.order-date-filter-field input[type="date"] { min-width: 128px; padding-left: 3px; }
+.order-date-today { min-height: 36px; padding: 0 12px; font-size: 9px; }
 .order-date-reset { min-height: 36px; padding: 0 10px; font-size: 9px; }
 .order-filters .filter-select span input[type="checkbox"] { margin-right: 5px; }
 .table-card tbody tr.order-day-group-row { padding: 0; border: 0; border-radius: 0; background: transparent; box-shadow: none; }
@@ -1633,6 +1634,7 @@ form .auth-field input::placeholder {
     border-bottom: 1px solid #edf1ed;
   }
   .brand-logo { display: block; max-width: 195px; }
+  .sidebar-brand-location { display: block; }
   .nav-label {
     display: block;
     padding: 0 11px 10px;
@@ -1748,7 +1750,7 @@ form .auth-field input::placeholder {
   .app-shell { padding-bottom: 0; }
 
   .filter-bar { gap: 8px; }
-  .filter-select, .filter-select select, .filter-select input[type="datetime-local"] { min-height: 44px; }
+  .filter-select, .filter-select select, .filter-select input[type="datetime-local"], .filter-select input[type="date"] { min-height: 44px; }
   .search-box { min-height: 44px; }
   .search-box input { min-height: 40px; font-size: 14px; }
   .field input, .field select, .field textarea, .item-input { min-height: 44px; font-size: 16px; }

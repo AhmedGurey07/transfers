@@ -7710,20 +7710,16 @@
   }
 
   function countOrdersForSelectedDates(orderList = orders) {
-    const exactDate = $("#order-date-filter").value;
     const from = $("#order-date-from-filter").value;
     const to = $("#order-date-to-filter").value;
     return orderList.filter((order) => {
       if (order.deletedAt) return false;
-      const dateTime = orderDateTimeKey(order);
-      return exactDate
-        ? matchesDateTimeRange(dateTime, exactDate, exactDate)
-        : matchesDateTimeRange(dateTime, from, to);
+      const date = orderDateKey(order);
+      return (!from || date >= from) && (!to || date <= to);
     }).length;
   }
 
   function clearOrderDateFilters() {
-    $("#order-date-filter").value = "";
     $("#order-date-from-filter").value = "";
     $("#order-date-to-filter").value = "";
   }
@@ -8058,17 +8054,15 @@
     $("#order-search").placeholder = canReviewDeliveryDetails
       ? "Search order, customer, product, driver, or note"
       : "Search order, customer, product, or driver";
-    const exactDate = $("#order-date-filter").value;
     const from = $("#order-date-from-filter").value;
     const to = $("#order-date-to-filter").value;
     $("#nav-order-count").textContent = String(countOrdersForSelectedDates());
     const filtered = orders.filter((order) => {
       if (order.deletedAt) return false;
-      const orderDateTime = orderDateTimeKey(order);
+      const orderDate = orderDateKey(order);
       return (status === "all" || (status === "__overdue__" ? isOrderOverdue(order) : normalizeOrderStatus(order.status) === status))
-        && (exactDate
-          ? matchesDateTimeRange(orderDateTime, exactDate, exactDate)
-          : matchesDateTimeRange(orderDateTime, from, to))
+        && (!from || orderDate >= from)
+        && (!to || orderDate <= to)
         && (!branch || String(order.branch || "").toLocaleLowerCase().includes(branch))
         && (!driver || String(order.driver || "").toLocaleLowerCase().includes(driver))
         && [
@@ -8115,13 +8109,11 @@
         dateButton.title = `Show only orders from ${formatDate(date)}`;
         dateButton.setAttribute("aria-label", `Show only orders from ${formatDate(date)}`);
         dateButton.setAttribute("aria-pressed", String(
-          exactDate && dateTimeDay(exactDate) === date
-          || from && to && dateTimeDay(from) === date && dateTimeDay(to) === date
+          from === date && to === date
         ));
         dateButton.addEventListener("click", () => {
-          $("#order-date-filter").value = "";
-          $("#order-date-from-filter").value = `${date}T00:00`;
-          $("#order-date-to-filter").value = `${date}T23:59`;
+          $("#order-date-from-filter").value = date;
+          $("#order-date-to-filter").value = date;
           renderAllOrders();
         });
         groupContent.append(dateButton);
@@ -9789,19 +9781,16 @@
   ["order-search", "order-branch-filter", "order-driver-filter"]
     .forEach((id) => $(`#${id}`).addEventListener("input", renderAllOrders));
   $("#status-filter").addEventListener("change", renderAllOrders);
-  ["order-date-filter", "order-date-from-filter", "order-date-to-filter"].forEach((id) => {
+  ["order-date-from-filter", "order-date-to-filter"].forEach((id) => {
     const input = $(`#${id}`);
-    const filterOrdersByDate = () => {
-      if (id === "order-date-filter" && input.value) {
-        $("#order-date-from-filter").value = "";
-        $("#order-date-to-filter").value = "";
-      } else if (id !== "order-date-filter" && input.value) {
-        $("#order-date-filter").value = "";
-      }
-      renderAllOrders();
-    };
-    input.addEventListener("input", filterOrdersByDate);
-    input.addEventListener("change", filterOrdersByDate);
+    input.addEventListener("input", renderAllOrders);
+    input.addEventListener("change", renderAllOrders);
+  });
+  $("#today-orders-filter").addEventListener("click", () => {
+    const today = dateValue();
+    $("#order-date-from-filter").value = today;
+    $("#order-date-to-filter").value = today;
+    renderAllOrders();
   });
   $("#clear-order-date-filters").addEventListener("click", () => {
     clearOrderDateFilters();

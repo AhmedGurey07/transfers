@@ -9543,6 +9543,36 @@
   function closeMobileNavigation() {
     setMobileNavigationOpen(false);
   }
+  let mobileNavigationTouchStart = null;
+  document.addEventListener("touchstart", (event) => {
+    if (!window.matchMedia("(max-width: 620px)").matches || event.touches.length !== 1) {
+      mobileNavigationTouchStart = null;
+      return;
+    }
+    const touch = event.touches[0];
+    const menuOpen = $("#app-shell").classList.contains("mobile-nav-open");
+    const sidebarRight = $("#app-sidebar").getBoundingClientRect().right;
+    const inSwipeZone = menuOpen ? touch.clientX <= Math.max(sidebarRight, 32) : touch.clientX <= 32;
+    if (!inSwipeZone || event.target.closest("input, textarea, select, [contenteditable='true']")) {
+      mobileNavigationTouchStart = null;
+      return;
+    }
+    mobileNavigationTouchStart = { x: touch.clientX, y: touch.clientY };
+  }, { passive: true });
+  document.addEventListener("touchend", (event) => {
+    if (!mobileNavigationTouchStart || !window.matchMedia("(max-width: 620px)").matches) return;
+    const touch = event.changedTouches[0];
+    const deltaX = touch.clientX - mobileNavigationTouchStart.x;
+    const deltaY = touch.clientY - mobileNavigationTouchStart.y;
+    mobileNavigationTouchStart = null;
+    if (Math.abs(deltaX) < 55 || Math.abs(deltaY) > 85 || Math.abs(deltaX) < Math.abs(deltaY) * 1.25) return;
+    const menuOpen = $("#app-shell").classList.contains("mobile-nav-open");
+    if (!menuOpen && deltaX > 0) setMobileNavigationOpen(true);
+    if (menuOpen && deltaX < 0) closeMobileNavigation();
+  }, { passive: true });
+  document.addEventListener("touchcancel", () => {
+    mobileNavigationTouchStart = null;
+  }, { passive: true });
   $("#mobile-menu-toggle").addEventListener("click", () => {
     setMobileNavigationOpen(!$("#app-shell").classList.contains("mobile-nav-open"));
   });

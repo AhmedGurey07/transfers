@@ -5303,7 +5303,7 @@
     orderDetails.hidden = false;
     $("#shaafici-driver-order-title").textContent = `${selectedDriver.name} — ${selectedDriver.phone}`;
     $("#shaafici-order-number").textContent = order.id || "—";
-    $("#shaafici-order-date").textContent = formatDate(order.date);
+    $("#shaafici-order-date").textContent = formatOrderDate(order.date, order.createdAt);
     $("#shaafici-order-customer").textContent = order.customer || "—";
     $("#shaafici-order-branch").textContent = order.branch || "—";
     $("#shaafici-order-transfer").textContent = order.transferId || "—";
@@ -5767,6 +5767,21 @@
       ? { dateStyle: "medium", timeStyle: "short" }
       : { day: "2-digit", month: "short", year: "numeric" };
     return new Intl.DateTimeFormat("en", options).format(date);
+  }
+
+  function formatOrderDate(value, fallbackTimestamp = Date.now()) {
+    if (!value) return "—";
+    const text = String(value);
+    const dateTime = dateTimeInputValue(value);
+    if (!dateTime) return text;
+    const date = new Date(dateTime);
+    const hasTime = /[T ]\d{2}:\d{2}/.test(text);
+    const hasNonMidnightTime = date.getHours() !== 0 || date.getMinutes() !== 0;
+    if (!hasTime || !hasNonMidnightTime) {
+      const fallbackDate = new Date(Number(fallbackTimestamp) || Date.now());
+      date.setHours(fallbackDate.getHours(), fallbackDate.getMinutes(), 0, 0);
+    }
+    return new Intl.DateTimeFormat("en", { dateStyle: "medium", timeStyle: "short" }).format(date);
   }
 
   function nextOrderId() {
@@ -6800,7 +6815,8 @@
     $("#preview-customer").textContent = data.get("customer") || "Customer name";
     $("#preview-branch").textContent = data.get("branch") || "—";
     $("#preview-transfer-id").textContent = `Transfer ID: ${data.get("transferId") || "—"}`;
-    $("#preview-date").textContent = formatDate(data.get("date"));
+    const previewOrder = orders.find((order) => order.id === editingId);
+    $("#preview-date").textContent = formatOrderDate(data.get("date"), previewOrder?.createdAt || Date.now());
     $("#preview-driver").textContent = data.get("driver") || "—";
     $("#preview-driver-phone").textContent = data.get("driverPhone") || "";
     $("#preview-created-by").textContent = data.get("preparedBy") || "—";
@@ -6817,7 +6833,7 @@
     $("#paper-order-id").textContent = order.id;
     $("#paper-customer").textContent = order.customer || "—";
     $("#paper-branch").textContent = order.branch || "";
-    $("#paper-date").textContent = formatDate(order.date);
+    $("#paper-date").textContent = formatOrderDate(order.date, order.createdAt);
     $("#paper-driver").textContent = order.driver || "";
     $("#paper-transfer-id").textContent = order.transferId || "";
     $("#paper-driver-phone").textContent = order.driverPhone || "";
@@ -6983,7 +6999,7 @@
       if (firstPage) {
         const fields = [
           { label: "CUSTOMER / COMPANY", value: order.customer || "-", x: margin, width: 260, labelTop: 124, valueTop: 140 },
-          { label: "ORDER DATE", value: formatDate(order.date), x: 340, width: 210, labelTop: 124, valueTop: 140 },
+          { label: "ORDER DATE", value: formatOrderDate(order.date, order.createdAt), x: 340, width: 210, labelTop: 124, valueTop: 140 },
           { label: "BRANCH", value: order.branch || "-", x: margin, width: 260, labelTop: 168, valueTop: 184 },
           { label: "DELIVERED BY", value: order.driver || "-", x: 340, width: 210, labelTop: 168, valueTop: 184 },
           { label: "TRANSFER ID", value: order.transferId || "-", x: margin, width: 260, labelTop: 207, valueTop: 223 },
@@ -7173,7 +7189,7 @@
       return lines;
     };
     const fields = [
-      ["ORDER DATE", formatDate(order.date)], ["CUSTOMER / COMPANY", order.customer],
+      ["ORDER DATE", formatOrderDate(order.date, order.createdAt)], ["CUSTOMER / COMPANY", order.customer],
       ["DELIVERED BY", order.driver], ["BRANCH", order.branch],
       ["DRIVER PHONE", order.driverPhone], ["TRANSFER ID", order.transferId]
     ];
@@ -7273,7 +7289,7 @@
     }
 
     const fields = [
-      { label: "ORDER DATE", value: formatDate(order.date) },
+      { label: "ORDER DATE", value: formatOrderDate(order.date, order.createdAt) },
       { label: "CUSTOMER / COMPANY", value: order.customer },
       { label: "DELIVERED BY", value: order.driver },
       { label: "BRANCH", value: order.branch },

@@ -552,7 +552,8 @@ form button { font-size: 12px; }
 .preview-top h2 { margin-top: 5px; font-size: 14px; }
 .preview-divider { height: 1px; margin: 14px 0; background: #ebeee9; }
 .preview-business { display: flex; justify-content: center; padding: 8px 0; }
-.document-brand-lockup { min-width: 0; display: grid; justify-items: center; gap: 3px; }
+.document-brand-lockup { min-width: 0; display: grid; justify-items: start; gap: 3px; }
+.document-brand-lockup .brand-location-label { font-size: 13px; letter-spacing: -.3px; text-align: left; }
 .preview-logo { display: block; width: min(100%, 190px); height: auto; object-fit: contain; }
 .preview-order-meta { display: flex; justify-content: space-between; padding: 14px 0 11px; }
 .preview-order-meta div, .preview-customer { display: grid; gap: 4px; text-align: center; }

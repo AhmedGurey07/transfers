@@ -1545,13 +1545,9 @@
       return;
     }
     try {
-      const xlsx = await loadXlsxLibrary();
       const headers = [...table.tHead.rows[0].cells].map((cell) => cell.textContent.trim());
       const data = rows.map((row) => [...row.cells].map((cell) => cell.textContent.trim()));
-      const worksheet = xlsx.utils.aoa_to_sheet([headers, ...data]);
-      const workbook = xlsx.utils.book_new();
-      xlsx.utils.book_append_sheet(workbook, worksheet, "Returned Tiles");
-      xlsx.writeFile(workbook, `returned-tiles-${dateValue()}.xlsx`);
+      await writeExcelWorkbook(headers, data, "Returned Tiles", `returned-tiles-${dateValue()}.xlsx`);
       showToast(`${rows.length.toLocaleString("en")} visible returned tiles exported.`);
     } catch (error) {
       console.error("Could not load the Excel export library.", error);
@@ -2258,9 +2254,8 @@
     return Boolean(data?.data);
   }
 
-  function exportCatalogToExcel() {
+  async function exportCatalogToExcel() {
     const headers = ["PRODUCT / DESCRIPTION", "QUANTITY", "Q/ITEM", "TAKEN", "R/QUANTITY", "UOM/N", "UOM", "STS", "RESERVED", "AVAILABLE"];
-    const valueForExcel = (value) => escapeAttribute(Array.isArray(value) ? value.join(", ") : value ?? "");
     const reservationIndex = getCatalogReservationIndex();
     const rows = getFilteredCatalogRows().map((item) => [
       item.product,
@@ -2274,18 +2269,13 @@
       reservedQuantityFor(item, true, reservationIndex),
       availableStockAfterReservations(item, reservationIndex)
     ]);
-    const table = `<table><thead><tr>${headers.map((header) => `<th>${header}</th>`).join("")}</tr></thead><tbody>${
-      rows.map((row) => `<tr>${row.map((value) => `<td>${valueForExcel(value)}</td>`).join("")}</tr>`).join("")
-    }</tbody></table>`;
-    const workbook = `<!doctype html><html><head><meta charset="utf-8"><style>table{border-collapse:collapse}th,td{border:1px solid #999;padding:5px}th{font-weight:bold;background:#eaf3ec}</style></head><body>${table}</body></html>`;
-    const blob = new Blob([`\ufeff${workbook}`], { type: "application/vnd.ms-excel;charset=utf-8" });
-    const url = URL.createObjectURL(blob);
-    const link = document.createElement("a");
-    link.href = url;
-    link.download = `warehouse-catalog-${dateValue()}.xls`;
-    link.click();
-    URL.revokeObjectURL(url);
-    showToast(`${rows.length.toLocaleString("en")} filtered products exported to Excel.`);
+    try {
+      await writeExcelWorkbook(headers, rows, "Warehouse Catalog", `warehouse-catalog-${dateValue()}.xlsx`);
+      showToast(`${rows.length.toLocaleString("en")} filtered products exported to Excel.`);
+    } catch (error) {
+      console.error("Could not export the warehouse catalog to Excel.", error);
+      showToast(`Excel export unavailable: ${error.message}`);
+    }
   }
 
   async function readCatalogWorkbookRows(file) {
@@ -3016,6 +3006,14 @@
         if (!window.XLSX) throw new Error("The Excel library loaded without initializing.");
         return window.XLSX;
       });
+  }
+
+  async function writeExcelWorkbook(headers, rows, sheetName, filename) {
+    const xlsx = await loadXlsxLibrary();
+    const worksheet = xlsx.utils.aoa_to_sheet([headers, ...rows]);
+    const workbook = xlsx.utils.book_new();
+    xlsx.utils.book_append_sheet(workbook, worksheet, sheetName);
+    xlsx.writeFile(workbook, filename);
   }
 
   function renderLoadedWorkspaceData() {
@@ -4928,7 +4926,7 @@
     button.hidden = false;
   }
 
-  function exportDriverOrderTotalsCsv() {
+  async function exportDriverOrderTotalsExcel() {
     if (cloudRole !== "owner" || !ownerDriverOrderSummaries) {
       showToast("Connect as the owner to export all-branch driver totals.");
       return;
@@ -4944,16 +4942,13 @@
       showToast("There are no driver totals to export.");
       return;
     }
-    const csv = [headers, ...rows].map((row) =>
-      row.map((value) => `"${String(value ?? "").replaceAll('"', '""')}"`).join(",")
-    ).join("\r\n");
-    const url = URL.createObjectURL(new Blob([`\uFEFF${csv}`], { type: "text/csv;charset=utf-8" }));
-    const link = document.createElement("a");
-    link.href = url;
-    link.download = `shaafici-driver-order-totals-${dateValue()}.csv`;
-    link.click();
-    window.setTimeout(() => URL.revokeObjectURL(url), 1000);
-    showToast(`${rows.length.toLocaleString("en")} driver totals exported.`);
+    try {
+      await writeExcelWorkbook(headers, rows, "Driver Order Totals", `shaafici-driver-order-totals-${dateValue()}.xlsx`);
+      showToast(`${rows.length.toLocaleString("en")} driver totals exported.`);
+    } catch (error) {
+      console.error("Could not export driver order totals to Excel.", error);
+      showToast(`Excel export unavailable: ${error.message}`);
+    }
   }
 
   function getOrdersForDriver(driver, dateRange = null) {
@@ -8447,22 +8442,20 @@
     showToast(event.message);
   }
 
-  function exportReportCsv() {
+  async function exportReportExcel() {
     if (!reportRows.length) {
       showToast("There is no report data to export.");
       return;
     }
     const columns = ["type", "date", "reference", "branch", "product", "quantity", "unit"];
-    const csv = [columns.join(","), ...reportRows.map((row) =>
-      columns.map((key) => `"${String(row[key] ?? "").replaceAll('"', '""')}"`).join(",")
-    )].join("\r\n");
-    const url = URL.createObjectURL(new Blob([`\uFEFF${csv}`], { type: "text/csv;charset=utf-8" }));
-    const link = document.createElement("a");
-    link.href = url;
-    link.download = `shaafici-report-${dateValue()}.csv`;
-    link.click();
-    window.setTimeout(() => URL.revokeObjectURL(url), 1000);
-    showToast(`${reportRows.length.toLocaleString("en")} report rows exported.`);
+    const rows = reportRows.map((row) => columns.map((key) => row[key] ?? ""));
+    try {
+      await writeExcelWorkbook(columns, rows, "Report", `shaafici-report-${dateValue()}.xlsx`);
+      showToast(`${reportRows.length.toLocaleString("en")} report rows exported.`);
+    } catch (error) {
+      console.error("Could not export the report to Excel.", error);
+      showToast(`Excel export unavailable: ${error.message}`);
+    }
   }
 
   function renderTransferHistory() {
@@ -8750,6 +8743,7 @@
         quantity: Math.abs(entry.amount),
         warehouseTransfer: false,
         quantityHighlight: true,
+        quantityAdjustment: true,
         changedBy: entry.actor || usernameForUser(cloudUser),
         adjustmentDirection: entry.amount > 0 ? "added" : "subtracted"
       }));
@@ -8792,6 +8786,7 @@
           : "—",
         unit: "—",
         catalogEdit: true,
+        catalogChange: change,
         changedBy: entry.actor || usernameForUser(cloudUser)
       })));
     const entries = [...orderEntries, ...adjustmentEntries, ...returnedTileEntries, ...catalogEditEntries]
@@ -8852,11 +8847,244 @@
         if (entry.quantityHighlight && cell.cellIndex === 5) cell.classList.add("item-history-quantity");
         row.append(cell);
       });
+      const actionsCell = document.createElement("td");
+      if (["owner", "admin"].includes(cloudRole)) {
+        const deleteButton = document.createElement("button");
+        deleteButton.type = "button";
+        deleteButton.className = "order-action-button order-delete-button item-history-delete-button";
+        deleteButton.textContent = "Delete";
+        deleteButton.title = entry.orderId
+          ? "Delete this transfer and restore its catalog quantities"
+          : entry.catalogEdit
+            ? "Delete and reverse this catalog edit"
+            : entry.returnedTile
+              ? "Delete this returned-tile record"
+              : "Delete and reverse this quantity adjustment";
+        deleteButton.addEventListener("click", (event) => {
+          event.stopPropagation();
+          deleteItemHistoryEntry(entry);
+        });
+        actionsCell.append(deleteButton);
+      }
+      row.append(actionsCell);
       return row;
     });
     $("#item-history").replaceChildren(...rows);
     labelTableRows($("#item-history"));
     $("#item-history-empty").hidden = entries.length > 0;
+  }
+
+  function snapshotCatalogProducts() {
+    return productCatalog.map((item) => ({
+      ...item,
+      quantities: [...(item.quantities || [])],
+      qtyItems: [...(item.qtyItems || [])],
+      taken: [...(item.taken || [])],
+      rQuantities: [...(item.rQuantities || [])],
+      uomNs: [...(item.uomNs || [])],
+      statuses: [...(item.statuses || [])]
+    }));
+  }
+
+  function refreshCatalogAfterHistoryChange() {
+    indexProductCatalog();
+    renderProductCatalogOptions();
+    renderCatalogFilterOptions();
+    renderProductCatalogTable();
+    refreshPreview();
+    renderItemHistory();
+  }
+
+  async function deleteItemHistoryEntry(entry) {
+    if (entry.orderId) {
+      await deleteOrder(entry.orderId);
+      return;
+    }
+    if (entry.quantityAdjustment) {
+      await deleteItemHistoryAdjustment(entry);
+      return;
+    }
+    if (entry.catalogEdit) {
+      await deleteItemHistoryCatalogEdit(entry);
+      return;
+    }
+    if (entry.returnedTile) {
+      await deleteItemHistoryReturnedTile(entry);
+    }
+  }
+
+  async function deleteItemHistoryAdjustment(entry) {
+    if (cloudDeployment && !["owner", "admin"].includes(cloudRole)) {
+      showToast("Only workspace admins can reverse quantity adjustments.");
+      return;
+    }
+    if (!cloudUser || !supabaseClient) {
+      showToast("Sign in to delete quantity adjustments.");
+      return;
+    }
+    const adjustment = catalogAdjustments.find((candidate) => candidate.id === entry.id);
+    const item = adjustment && getCatalogProduct(adjustment.product);
+    if (!adjustment || !item) {
+      showToast("The adjustment or its catalog product could not be found.");
+      return;
+    }
+    const amount = Number(adjustment.amount);
+    const quantity = Number(item.quantities?.[0]);
+    if (!Number.isFinite(amount) || !Number.isFinite(quantity)) {
+      showToast("This adjustment cannot be reversed because its quantity is invalid.");
+      return;
+    }
+    const updatedQuantity = quantity - amount;
+    if (updatedQuantity < 0) {
+      showToast("This adjustment cannot be deleted because reversing it would make stock negative.");
+      return;
+    }
+    const reference = adjustment.reference || (amount > 0 ? "Direct quantity addition" : "Direct quantity reduction");
+    if (!window.confirm(`Delete "${reference}" for ${adjustment.product}? This will reverse the ${formatCatalogNumber(Math.abs(amount))} ${adjustment.unit || ""} quantity change.`)) return;
+
+    const previousCatalog = snapshotCatalogProducts();
+    const previousAdjustments = catalogAdjustments;
+    item.quantities = [...(item.quantities || [])];
+    item.quantities[0] = formatCatalogNumber(updatedQuantity);
+    recalculateCatalogProduct(item);
+    catalogAdjustments = catalogAdjustments.filter((candidate) => candidate.id !== adjustment.id);
+    try {
+      await saveCatalogToCloud(currentCatalogData());
+      refreshCatalogAfterHistoryChange();
+      showToast("Quantity adjustment deleted and stock change reversed.");
+    } catch (error) {
+      productCatalog = previousCatalog;
+      catalogAdjustments = previousAdjustments;
+      indexProductCatalog();
+      console.error("Could not reverse the item-history quantity adjustment.", error);
+      showToast(error.message || "Could not delete this quantity adjustment.");
+    }
+  }
+
+  function catalogEditHistoryNumbers(value) {
+    const values = Array.isArray(value)
+      ? value.map((part) => String(part).trim())
+      : String(value ?? "").split(",").map((part) => part.trim());
+    if (values.length === 1 && !values[0]) return [];
+    return values.map((part) => {
+      const number = Number(part);
+      if (!Number.isFinite(number)) throw new Error("This catalog edit contains an invalid quantity and cannot be reversed.");
+      return number;
+    });
+  }
+
+  function reverseCatalogEditChange(item, change) {
+    if (["R/QUANTITY", "UOM/N", "STS"].includes(change.field)) return;
+    const fields = {
+      "Product / description": "product",
+      "Q/ITEM": "qtyItems",
+      "UOM": "unit",
+    };
+    if (change.field === "Quantity" || change.field === "Taken") {
+      const property = change.field === "Quantity" ? "quantities" : "taken";
+      const before = catalogEditHistoryNumbers(change.before);
+      const after = catalogEditHistoryNumbers(change.after);
+      const current = [...(item[property] || [])];
+      for (let index = 0; index < Math.max(before.length, after.length); index += 1) {
+        const currentValue = current[index] == null || current[index] === "" ? 0 : Number(current[index]);
+        if (!Number.isFinite(currentValue)) throw new Error(`The current ${change.field.toLowerCase()} value is invalid.`);
+        const updatedValue = currentValue + (before[index] || 0) - (after[index] || 0);
+        if (updatedValue < 0) throw new Error(`This edit cannot be reversed because ${change.field.toLowerCase()} would become negative.`);
+        current[index] = formatCatalogNumber(updatedValue);
+      }
+      item[property] = current;
+      return;
+    }
+
+    const property = fields[change.field];
+    if (!property) return;
+    const currentValue = item[property];
+    const serializedCurrent = Array.isArray(currentValue)
+      ? currentValue.map(formatCatalogNumber).join(", ")
+      : String(currentValue ?? "");
+    if (serializedCurrent !== String(change.after ?? "")) {
+      throw new Error(`The ${change.field.toLowerCase()} field has changed since this history entry and cannot be safely reversed.`);
+    }
+    item[property] = Array.isArray(currentValue)
+      ? splitCatalogValues(change.before)
+      : String(change.before ?? "");
+  }
+
+  async function deleteItemHistoryCatalogEdit(entry) {
+    if (cloudDeployment && !["owner", "admin"].includes(cloudRole)) {
+      showToast("Only workspace admins can reverse catalog edits.");
+      return;
+    }
+    if (!cloudUser || !supabaseClient) {
+      showToast("Sign in to delete catalog edits.");
+      return;
+    }
+    const historyEntry = catalogEditHistory.find((candidate) => candidate.id === entry.id);
+    if (!historyEntry || !historyEntry.changes?.includes(entry.catalogChange)) {
+      showToast("This catalog edit could not be found. Refresh item history and try again.");
+      return;
+    }
+    const item = getCatalogProduct(historyEntry.product)
+      || getCatalogProduct(historyEntry.previousProduct);
+    const quantityChange = historyEntry.changes.some((change) => change.field === "Quantity" || change.field === "Taken");
+    if (!item && quantityChange) {
+      showToast("The catalog product could not be found, so this stock edit cannot be reversed.");
+      return;
+    }
+    if (!window.confirm(`Delete this catalog edit for ${historyEntry.product}? The recorded catalog changes will be reversed.`)) return;
+
+    const previousCatalog = snapshotCatalogProducts();
+    const previousHistory = catalogEditHistory;
+    try {
+      if (item) {
+        historyEntry.changes.forEach((change) => reverseCatalogEditChange(item, change));
+        if (historyEntry.changes.some((change) =>
+          ["Quantity", "Taken", "R/QUANTITY", "UOM/N", "STS"].includes(change.field)
+        )) recalculateCatalogProduct(item);
+      }
+      catalogEditHistory = catalogEditHistory.filter((candidate) => candidate.id !== historyEntry.id);
+      await saveCatalogToCloud(currentCatalogData());
+      refreshCatalogAfterHistoryChange();
+      showToast("Catalog edit deleted and its changes reversed.");
+    } catch (error) {
+      productCatalog = previousCatalog;
+      catalogEditHistory = previousHistory;
+      indexProductCatalog();
+      console.error("Could not reverse the item-history catalog edit.", error);
+      showToast(error.message || "Could not delete this catalog edit.");
+    }
+  }
+
+  async function deleteItemHistoryReturnedTile(entry) {
+    if (!cloudUser || !supabaseClient) {
+      showToast("Sign in to delete returned-tile history.");
+      return;
+    }
+    const returnedTile = returnedTiles.find((candidate) => candidate.id === entry.id);
+    if (!returnedTile) {
+      showToast("The returned-tile record could not be found.");
+      return;
+    }
+    if (!window.confirm(`Delete the returned-tile record for ${returnedTile.product}? Catalog stock will not be changed.`)) return;
+    const previousEntries = returnedTiles;
+    returnedTiles = returnedTiles.filter((candidate) => candidate.id !== returnedTile.id);
+    try {
+      const { data, error } = await supabaseClient.from("returned_tile_records")
+        .delete()
+        .eq("id", returnedTile.id)
+        .select("id")
+        .maybeSingle();
+      if (error) throw error;
+      if (!data) throw new Error("The returned-tile record was not deleted. Refresh and try again.");
+      await saveOfflineSnapshot();
+      renderReturnedTiles();
+      renderItemHistory();
+      showToast("Returned-tile record deleted. Catalog stock was not changed.");
+    } catch (error) {
+      returnedTiles = previousEntries;
+      console.error("Could not delete the item-history returned-tile record.", error);
+      showToast(error.message || "Could not delete this returned-tile record.");
+    }
   }
 
   function editItemHistoryReference(cell, entry) {
@@ -9416,7 +9644,7 @@
     $("#report-branch-filter").value = "";
     renderReports();
   });
-  $("#export-report").addEventListener("click", exportReportCsv);
+  $("#export-report").addEventListener("click", exportReportExcel);
   $("#transfer-history-search").addEventListener("input", renderTransferHistory);
   $("#transfer-history-date").addEventListener("change", renderTransferHistory);
   $("#transfer-history-clear-date").addEventListener("click", () => {
@@ -9476,7 +9704,7 @@
   $("#drivers-directory-search").addEventListener("input", renderDriverDirectory);
   $("#driver-order-totals-search").addEventListener("input", renderDriverOrderTotals);
   $("#driver-order-totals-sort").addEventListener("change", renderDriverOrderTotals);
-  $("#export-driver-order-totals").addEventListener("click", exportDriverOrderTotalsCsv);
+  $("#export-driver-order-totals").addEventListener("click", exportDriverOrderTotalsExcel);
   $("#show-shaafici-drivers").addEventListener("click", (event) => {
     const button = event.currentTarget;
     const panel = $("#shaafici-driver-panel");

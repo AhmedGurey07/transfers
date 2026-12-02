@@ -273,6 +273,7 @@ table { border-collapse: collapse; width: 100%; text-align: left; }
 .item-history-reference-button { padding: 0; border: 0; color: #2f754f; background: transparent; font: inherit; font-weight: inherit; text-align: left; cursor: pointer; }
 .item-history-reference-button:hover { text-decoration: underline; }
 .item-history-reference-input { width: min(170px, 100%); min-height: 29px; padding: 4px 6px; border: 1px solid #9ab8a0; border-radius: 5px; font: inherit; font-weight: 700; }
+.item-history-delete-button { padding: 5px 8px; }
 .catalog-upload-actions { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 8px; }
 .catalog-upload-select-field { flex: 0 1 320px; min-width: min(100%, 230px); margin: 0; }
 .catalog-upload-select-field select { width: 100%; min-height: 38px; padding: 0 10px; border: 1px solid #dfe5dc; border-radius: 6px; background: #fff; }

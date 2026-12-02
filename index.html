@@ -297,7 +297,7 @@
       </section>
 
       <section class="view" id="reports-view" aria-labelledby="reports-title">
-        <div class="page-heading"><div><p class="eyebrow">WORKSPACE REPORTS</p><h1 id="reports-title">Reports</h1><p class="welcome-copy">Summarize orders, transfers, returns, and quantities by date, product, or branch.</p></div><button class="button button-secondary" type="button" id="export-report">Export CSV</button></div>
+        <div class="page-heading"><div><p class="eyebrow">WORKSPACE REPORTS</p><h1 id="reports-title">Reports</h1><p class="welcome-copy">Summarize orders, transfers, returns, and quantities by date, product, or branch.</p></div><button class="button button-secondary" type="button" id="export-report">Export Excel</button></div>
         <div class="report-filters panel">
           <label class="field"><span>From date and time</span><input id="report-date-from" type="datetime-local"></label>
           <label class="field"><span>To date and time</span><input id="report-date-to" type="datetime-local"></label>
@@ -330,7 +330,7 @@
       <section class="view" id="item-history-view" aria-labelledby="item-history-title">
         <div class="page-heading"><div><p class="eyebrow">PRODUCT ACTIVITY</p><h1 id="item-history-title">Item history</h1><p class="welcome-copy">Review transfers, returned tiles, quantity adjustments, and catalog edits for each item.</p></div></div>
         <div class="filter-bar"><label class="search-box"><span>⌕</span><input id="item-history-search" type="search" placeholder="Search reference, product, customer, or branch" aria-label="Search item history"></label></div>
-        <div class="table-card"><div class="table-scroll"><table><thead><tr><th>DATE / TIME</th><th>REFERENCE</th><th>PRODUCT</th><th>FROM</th><th>TO</th><th>QUANTITY / CHANGE</th><th>UNIT</th><th>CHANGED BY</th></tr></thead><tbody id="item-history"></tbody></table></div><div class="empty-state" id="item-history-empty"><span class="empty-icon">▤</span><strong>No item history yet</strong><span>Saved transfer items will appear here.</span></div></div>
+        <div class="table-card"><div class="table-scroll"><table><thead><tr><th>DATE / TIME</th><th>REFERENCE</th><th>PRODUCT</th><th>FROM</th><th>TO</th><th>QUANTITY / CHANGE</th><th>UNIT</th><th>CHANGED BY</th><th><span class="sr-only">Actions</span></th></tr></thead><tbody id="item-history"></tbody></table></div><div class="empty-state" id="item-history-empty"><span class="empty-icon">▤</span><strong>No item history yet</strong><span>Saved transfer items will appear here.</span></div></div>
       </section>
 
       <section class="view" id="product-uploads-view" aria-labelledby="product-uploads-title">
@@ -541,7 +541,7 @@
           <div class="driver-order-totals-toolbar">
             <label class="search-box" for="driver-order-totals-search"><span aria-hidden="true">⌕</span><input id="driver-order-totals-search" type="search" placeholder="Search driver or phone" autocomplete="off"></label>
             <label class="driver-order-totals-sort"><span>Sort by</span><select id="driver-order-totals-sort"></select></label>
-            <button class="button button-secondary" id="export-driver-order-totals" type="button">Export CSV</button>
+            <button class="button button-secondary" id="export-driver-order-totals" type="button">Export Excel</button>
           </div>
           <div class="table-card" id="driver-order-totals-table">
             <div class="table-scroll"><table><thead><tr id="driver-order-totals-header"></tr></thead><tbody id="driver-order-totals-list"></tbody></table></div>

@@ -41,6 +41,30 @@ insert into public.workspace_locations (id, name, sort_order) values
   ('elec-store', 'ELEC Store', 90)
 on conflict (id) do update set name = excluded.name, sort_order = excluded.sort_order;
 
+create table if not exists public.workspace_order_sequences (
+  location_id text primary key references public.workspace_locations(id) on delete cascade,
+  next_number bigint not null default 0 check (next_number >= 0)
+);
+
+create table if not exists public.workspace_order_number_aliases (
+  old_id text primary key,
+  new_id text not null,
+  location_id text not null references public.workspace_locations(id),
+  created_at timestamptz not null default now()
+);
+
+create table if not exists public.workspace_order_number_migrations (
+  migration_key text primary key,
+  completed_at timestamptz not null default now()
+);
+
+alter table public.workspace_order_sequences enable row level security;
+alter table public.workspace_order_number_aliases enable row level security;
+alter table public.workspace_order_number_migrations enable row level security;
+revoke all on table public.workspace_order_sequences from public, anon, authenticated;
+revoke all on table public.workspace_order_number_aliases from public, anon, authenticated;
+revoke all on table public.workspace_order_number_migrations from public, anon, authenticated;
+
 create table if not exists public.workspace_user_roles (
   user_id uuid primary key references auth.users(id) on delete cascade,
   role text not null check (role in ('owner', 'admin', 'staff', 'driver')) default 'staff',
@@ -422,6 +446,284 @@ grant execute on function public.current_workspace_role() to authenticated;
 grant execute on function public.current_workspace_driver_key() to authenticated;
 grant execute on function public.current_workspace_location_id() to authenticated;
 grant execute on function public.can_access_workspace_location(text) to authenticated;
+
+create or replace function public.normalize_saved_order_numbers(p_known_old_ids text[] default null)
+returns jsonb
+language plpgsql
+security definer
+set search_path = public, pg_temp
+as $$
+declare
+  renamed_count integer;
+  unassigned_count integer;
+  known_id_map jsonb;
+begin
+  if auth.uid() is null or public.current_workspace_role() is distinct from 'owner' then
+    raise exception 'Only the workspace owner can normalize order numbers.'
+      using errcode = '42501';
+  end if;
+
+  lock table public.orders in share row exclusive mode;
+  lock table public.workspace_order_sequences in exclusive mode;
+
+  drop table if exists pg_temp.order_number_migration_map;
+  create temporary table order_number_migration_map (
+    old_id text primary key,
+    new_id text not null unique,
+    staging_id text not null unique,
+    location_id text not null
+  ) on commit drop;
+
+  insert into pg_temp.order_number_migration_map (old_id, new_id, staging_id, location_id)
+  with branch_prefixes(location_id, prefix) as (
+    values
+      ('warehouse-200', 'WH2'),
+      ('warehouse-150', 'WH1'),
+      ('main-branch-store', 'MBS'),
+      ('jjr-store', 'JJS'),
+      ('idc-store', 'IDS'),
+      ('nh-store', 'NHS'),
+      ('dum-store', 'DMS'),
+      ('borama-store', 'BRS'),
+      ('elec-store', 'ELS')
+  ),
+  existing_max as (
+    select branch.location_id,
+      coalesce(max((regexp_match(order_record.id, '^' || branch.prefix || '-([0-9]+)$'))[1]::bigint), 0) as last_number
+    from branch_prefixes branch
+    left join public.orders order_record on order_record.location_id = branch.location_id
+    group by branch.location_id
+  ),
+  legacy_orders as (
+    select order_record.id as old_id,
+      order_record.location_id,
+      branch.prefix,
+      existing_max.last_number,
+      row_number() over (
+        partition by order_record.location_id
+        order by
+          case
+            when coalesce(order_record.data->>'createdAt', '') ~ '^[0-9]+([.][0-9]+)?$'
+              then (order_record.data->>'createdAt')::numeric
+            else 0
+          end,
+          order_record.id
+      ) as branch_number
+    from public.orders order_record
+    join branch_prefixes branch on branch.location_id = order_record.location_id
+    join existing_max on existing_max.location_id = order_record.location_id
+    where order_record.id !~ ('^' || branch.prefix || '-[0-9]+$')
+  )
+  select legacy_orders.old_id,
+    legacy_orders.prefix || '-' || lpad((legacy_orders.last_number + legacy_orders.branch_number)::text, 3, '0'),
+    '__order_number_migration__' || md5(legacy_orders.old_id || clock_timestamp()::text || random()::text),
+    legacy_orders.location_id
+  from legacy_orders;
+
+  select count(*)::integer
+  into renamed_count
+  from pg_temp.order_number_migration_map;
+
+  insert into public.workspace_order_number_aliases (old_id, new_id, location_id)
+  select old_id, new_id, location_id
+  from pg_temp.order_number_migration_map
+  on conflict (old_id) do update
+  set new_id = excluded.new_id,
+      location_id = excluded.location_id;
+
+  update public.orders as order_record
+  set id = order_map.staging_id,
+      data = jsonb_set(order_record.data, '{id}', to_jsonb(order_map.staging_id), true),
+      updated_at = now()
+  from pg_temp.order_number_migration_map order_map
+  where order_record.id = order_map.old_id;
+
+  update public.orders as order_record
+  set id = order_map.new_id,
+      data = jsonb_set(order_record.data, '{id}', to_jsonb(order_map.new_id), true),
+      updated_at = now()
+  from pg_temp.order_number_migration_map order_map
+  where order_record.id = order_map.staging_id;
+
+  update public.orders as order_record
+  set data = jsonb_set(order_record.data, '{id}', to_jsonb(order_record.id), true),
+      updated_at = now()
+  where order_record.location_id is not null
+    and order_record.data->>'id' is distinct from order_record.id;
+
+  insert into public.workspace_order_sequences as order_sequence (location_id, next_number)
+  with branch_prefixes(location_id, prefix) as (
+    values
+      ('warehouse-200', 'WH2'),
+      ('warehouse-150', 'WH1'),
+      ('main-branch-store', 'MBS'),
+      ('jjr-store', 'JJS'),
+      ('idc-store', 'IDS'),
+      ('nh-store', 'NHS'),
+      ('dum-store', 'DMS'),
+      ('borama-store', 'BRS'),
+      ('elec-store', 'ELS')
+  )
+  select branch.location_id,
+    coalesce(max((regexp_match(order_record.id, '^' || branch.prefix || '-([0-9]+)$'))[1]::bigint), 0)
+  from branch_prefixes branch
+  left join public.orders order_record on order_record.location_id = branch.location_id
+  group by branch.location_id
+  on conflict (location_id) do update
+  set next_number = greatest(order_sequence.next_number, excluded.next_number);
+
+  insert into public.workspace_order_number_migrations (migration_key)
+  values ('branch-prefix-sequence-v1')
+  on conflict (migration_key) do update
+  set completed_at = now();
+
+  select count(*)::integer
+  into unassigned_count
+  from public.orders
+  where location_id is null;
+
+  select coalesce(jsonb_object_agg(alias.old_id, alias.new_id), '{}'::jsonb)
+  into known_id_map
+  from public.workspace_order_number_aliases alias
+  where p_known_old_ids is not null
+    and alias.old_id = any(p_known_old_ids);
+
+  return jsonb_build_object(
+    'renamedCount', renamed_count,
+    'unassignedCount', unassigned_count,
+    'idMap', known_id_map
+  );
+end
+$$;
+
+create or replace function public.allocate_order_numbers(p_location_id text, p_count integer default 1)
+returns bigint[]
+language plpgsql
+security definer
+set search_path = public, pg_temp
+as $$
+declare
+  actor_role text;
+  actor_location_id text;
+  branch_prefix text;
+  current_max bigint;
+  allocated_through bigint;
+  allocated_numbers bigint[];
+begin
+  if auth.uid() is null then
+    raise exception 'Sign in before creating an order number.'
+      using errcode = '42501';
+  end if;
+
+  select role, location_id
+  into actor_role, actor_location_id
+  from public.workspace_user_roles
+  where user_id = auth.uid();
+
+  if actor_role is null or actor_role not in ('owner', 'admin', 'staff') then
+    raise exception 'This account cannot create orders.'
+      using errcode = '42501';
+  end if;
+
+  if actor_role <> 'owner' and actor_location_id is distinct from p_location_id then
+    raise exception 'Orders can only be created for the assigned branch.'
+      using errcode = '42501';
+  end if;
+
+  branch_prefix := case p_location_id
+    when 'warehouse-200' then 'WH2'
+    when 'warehouse-150' then 'WH1'
+    when 'main-branch-store' then 'MBS'
+    when 'jjr-store' then 'JJS'
+    when 'idc-store' then 'IDS'
+    when 'nh-store' then 'NHS'
+    when 'dum-store' then 'DMS'
+    when 'borama-store' then 'BRS'
+    when 'elec-store' then 'ELS'
+    else null
+  end;
+  if branch_prefix is null or not exists (
+    select 1 from public.workspace_locations where id = p_location_id
+  ) then
+    raise exception 'Choose a valid branch for this order.'
+      using errcode = '22023';
+  end if;
+
+  if p_count is null or p_count < 1 or p_count > 10000 then
+    raise exception 'The number of order numbers requested is invalid.'
+      using errcode = '22023';
+  end if;
+
+  if not exists (
+    select 1 from public.workspace_order_number_migrations
+    where migration_key = 'branch-prefix-sequence-v1'
+  ) then
+    raise exception 'The workspace owner must first apply the order-number migration.'
+      using errcode = '55000';
+  end if;
+
+  select coalesce(max((regexp_match(id, '^' || branch_prefix || '-([0-9]+)$'))[1]::bigint), 0)
+  into current_max
+  from public.orders
+  where location_id = p_location_id;
+
+  insert into public.workspace_order_sequences as order_sequence (location_id, next_number)
+  values (p_location_id, current_max + p_count)
+  on conflict (location_id) do update
+  set next_number = greatest(order_sequence.next_number, current_max) + p_count
+  returning next_number into allocated_through;
+
+  select array_agg(number_value order by number_value)
+  into allocated_numbers
+  from generate_series(allocated_through - p_count + 1, allocated_through) as numbers(number_value);
+
+  return allocated_numbers;
+end
+$$;
+
+create or replace function public.resolve_order_number_aliases(p_known_old_ids text[] default null)
+returns jsonb
+language plpgsql
+security definer
+set search_path = public, pg_temp
+as $$
+declare
+  actor_role text;
+  actor_location_id text;
+  known_id_map jsonb;
+begin
+  if auth.uid() is null then
+    raise exception 'Sign in before resolving order numbers.'
+      using errcode = '42501';
+  end if;
+
+  select role, location_id
+  into actor_role, actor_location_id
+  from public.workspace_user_roles
+  where user_id = auth.uid();
+
+  if actor_role is null or actor_role not in ('owner', 'admin', 'staff') then
+    raise exception 'This account cannot resolve order numbers.'
+      using errcode = '42501';
+  end if;
+
+  select coalesce(jsonb_object_agg(alias.old_id, alias.new_id), '{}'::jsonb)
+  into known_id_map
+  from public.workspace_order_number_aliases alias
+  where p_known_old_ids is not null
+    and alias.old_id = any(p_known_old_ids)
+    and (actor_role = 'owner' or alias.location_id = actor_location_id);
+
+  return known_id_map;
+end
+$$;
+
+revoke all on function public.normalize_saved_order_numbers(text[]) from public, anon;
+revoke all on function public.allocate_order_numbers(text, integer) from public, anon;
+revoke all on function public.resolve_order_number_aliases(text[]) from public, anon;
+grant execute on function public.normalize_saved_order_numbers(text[]) to authenticated;
+grant execute on function public.allocate_order_numbers(text, integer) to authenticated;
+grant execute on function public.resolve_order_number_aliases(text[]) to authenticated;
 
 drop policy if exists "Authenticated workspace access" on public.orders;
 drop policy if exists "Workspace staff can manage orders" on public.orders;

@@ -210,6 +210,7 @@
     ? localStorage.getItem(ACTIVE_LOCATION_KEY)
     : DEFAULT_LOCATION_ID;
   let unassignedOrders = [];
+  let driverNotesPanelOpen = false;
   let ownerDriverOrderSummaries = null;
   let offlineReadOnly = false;
   let preferredOfflineUserId = "";
@@ -3030,6 +3031,43 @@
 
   async function loadCloudData(importLocalData, { render = true, saveSnapshot = true } = {}) {
     const isOwner = cloudRole === "owner";
+    let localOrdersForImport = importLocalData ? loadOrders() : [];
+    if (importLocalData && isOwner && activeLocationId === DEFAULT_LOCATION_ID) {
+      const legacyOrders = loadOrders(localStorage.getItem(STORAGE_KEY) || "[]");
+      const knownIds = new Set(localOrdersForImport.map((order) => order.id));
+      localOrdersForImport.push(...legacyOrders.filter((order) => !knownIds.has(order.id)));
+    }
+    localOrdersForImport = localOrdersForImport.map((order) => ({
+      ...order,
+      locationId: WORKSPACE_LOCATION_NAMES.has(order.locationId)
+        ? order.locationId
+        : DEFAULT_LOCATION_ID
+    }));
+
+    let orderNumberMigrationReady = false;
+    let orderNumberIdMap = {};
+    const knownOldOrderIds = importLocalData
+      ? [...new Set(localOrdersForImport.map((order) => order.id))]
+      : [];
+    const orderNumberRpc = isOwner ? "normalize_saved_order_numbers" : "resolve_order_number_aliases";
+    const { data: orderNumberResult, error: orderNumberMigrationError } = await supabaseClient
+      .rpc(orderNumberRpc, { p_known_old_ids: knownOldOrderIds });
+    if (orderNumberMigrationError) {
+      console.error("Could not verify branch order numbers.", orderNumberMigrationError);
+      showToast(`Order numbers could not be verified. Apply supabase/migrations/20261205_order_number_prefixes.sql in Supabase. ${orderNumberMigrationError.message}`);
+    } else {
+      const receivedIdMap = isOwner ? orderNumberResult?.idMap : orderNumberResult;
+      if (!receivedIdMap || typeof receivedIdMap !== "object" || Array.isArray(receivedIdMap)) {
+        console.error("The order-number migration returned an invalid result.", orderNumberResult);
+        showToast("Existing order numbers could not be verified. Check the Supabase order-number migration.");
+      } else {
+        orderNumberMigrationReady = true;
+        orderNumberIdMap = receivedIdMap;
+        if (isOwner && Number(orderNumberResult.renamedCount) > 0) {
+          showToast(`${orderNumberResult.renamedCount} existing order${Number(orderNumberResult.renamedCount) === 1 ? " was" : "s were"} assigned branch order numbers.`);
+        }
+      }
+    }
     if (isOwner) {
       const { data: migratedDriverCount, error: migrationError } = await supabaseClient
         .rpc("normalize_saved_driver_phones_063");
@@ -3115,28 +3153,26 @@
       .filter((row) => row.location_id === activeLocationId)
       .map((row) => ({ ...row.data, id: row.id, locationId: row.location_id }));
     if (importLocalData) {
-      const localOrders = loadOrders();
-      if (isOwner && activeLocationId === DEFAULT_LOCATION_ID) {
-        const legacyOrders = loadOrders(localStorage.getItem(STORAGE_KEY) || "[]");
-        const knownIds = new Set(localOrders.map((order) => order.id));
-        localOrders.push(...legacyOrders.filter((order) => !knownIds.has(order.id)));
-      }
-      const scopedLocalOrders = localOrders.map((order) => ({
+      const scopedLocalOrders = localOrdersForImport.map((order) => ({
         ...order,
-        locationId: WORKSPACE_LOCATION_NAMES.has(order.locationId)
-          ? order.locationId
-          : DEFAULT_LOCATION_ID
+        id: orderNumberIdMap[order.id] || order.id
       }));
       const onlineOrderIds = new Set(
         (onlineOrderIdsResult.data || orderResult.data).map((row) => row.id)
       );
-      const missingOrders = scopedLocalOrders.filter((order) =>
-        !onlineOrderIds.has(order.id)
-        && (isOwner || order.locationId === activeLocationId)
-      );
+      const missingOrders = orderNumberMigrationReady
+        ? scopedLocalOrders.filter((order) =>
+          !onlineOrderIds.has(order.id)
+          && (isOwner || order.locationId === activeLocationId)
+        )
+        : [];
+      if (!orderNumberMigrationReady && scopedLocalOrders.length) {
+        showToast("Local orders were kept on this device and not imported. Apply the order-number migration in Supabase, then sign in again.");
+      }
       if (missingOrders.length) {
+        const numberedOrders = await assignOrderNumbers(missingOrders);
         const { error } = await supabaseClient.from("orders").upsert(
-          missingOrders.map((order) => ({
+          numberedOrders.map((order) => ({
             id: order.id,
             location_id: order.locationId || null,
             data: order
@@ -3144,9 +3180,9 @@
           { onConflict: "id" }
         );
         if (error) throw error;
-        orderData.push(...missingOrders.filter((order) => order.locationId === activeLocationId));
-        unassignedOrders.push(...missingOrders.filter((order) => !order.locationId));
-        showToast(`${missingOrders.length} existing ${missingOrders.length === 1 ? "order was" : "orders were"} imported online.`);
+        orderData.push(...numberedOrders.filter((order) => order.locationId === activeLocationId));
+        unassignedOrders.push(...numberedOrders.filter((order) => !order.locationId));
+        showToast(`${numberedOrders.length} existing ${numberedOrders.length === 1 ? "order was" : "orders were"} imported online.`);
       }
     }
 
@@ -4262,6 +4298,10 @@
   let selectedShaaficiDriverOptionKey = "";
   let selectedShaaficiOrderIndex = 0;
   let editingId = null;
+  let allocatedOrderId = "";
+  let allocatedOrderLocationId = "";
+  let orderIdAllocationGeneration = 0;
+  let pendingOrderIdAllocation = null;
   let orderSort = { key: "createdAt", direction: "desc" };
   let historyOrderFilter = "";
   let itemHistoryProductFilter = "";
@@ -5850,22 +5890,138 @@
     return new Intl.DateTimeFormat("en", { dateStyle: "medium", timeStyle: "short" }).format(date);
   }
 
-  function nextOrderId() {
-    const date = dateValue().replaceAll("-", "").slice(2);
-    const todayCount = orders.filter((order) => order.id.includes(date)).length + 1;
-    const locationCode = {
-      "warehouse-200": "WH200",
-      "warehouse-150": "WH150",
-      "main-branch-store": "MBS",
-      "jjr-store": "JJR",
-      "idc-store": "IDC",
-      "nh-store": "NH",
-      "dum-store": "DUM",
-      "borama-store": "BOR",
-      "elec-store": "ELEC"
-    }[activeLocationId] || "WH200";
-    const uniqueSuffix = Math.random().toString(36).slice(2, 8).toUpperCase().padEnd(6, "0");
-    return `AG-${date}-${locationCode}-${String(todayCount).padStart(3, "0")}-${uniqueSuffix}`;
+  const ORDER_NUMBER_PREFIXES = {
+    "warehouse-200": "WH2",
+    "warehouse-150": "WH1",
+    "main-branch-store": "MBS",
+    "jjr-store": "JJS",
+    "idc-store": "IDS",
+    "nh-store": "NHS",
+    "dum-store": "DMS",
+    "borama-store": "BRS",
+    "elec-store": "ELS"
+  };
+
+  function orderPrefixForLocation(locationId) {
+    return ORDER_NUMBER_PREFIXES[locationId] || ORDER_NUMBER_PREFIXES[DEFAULT_LOCATION_ID];
+  }
+
+  function formatOrderNumber(locationId, sequence) {
+    if (!Number.isSafeInteger(sequence) || sequence < 1) {
+      throw new Error("The order-number sequence returned an invalid value.");
+    }
+    return `${orderPrefixForLocation(locationId)}-${String(sequence).padStart(3, "0")}`;
+  }
+
+  async function allocateOrderNumbers(locationId, count = 1) {
+    if (!WORKSPACE_LOCATION_NAMES.has(locationId) || !Number.isInteger(count) || count < 1 || count > 10000) {
+      throw new Error("Choose a valid branch and order count before allocating order numbers.");
+    }
+
+    if (cloudDeployment) {
+      if (!supabaseClient || !cloudUser || offlineReadOnly) {
+        throw new Error("Sign in and reconnect before creating a new order number.");
+      }
+      const { data, error } = await supabaseClient.rpc("allocate_order_numbers", {
+        p_location_id: locationId,
+        p_count: count
+      });
+      if (error) {
+        console.error("Could not allocate branch order numbers.", error);
+        const migrationHelp = error.code === "55000"
+          ? " The workspace owner must sign in once to finish the order-number migration."
+          : /order-number migration|function .*allocate_order_numbers/i.test(error.message || "")
+            ? " Apply supabase/migrations/20261205_order_number_prefixes.sql in Supabase first."
+            : "";
+        throw new Error(`Could not allocate an order number: ${error.message || "Unknown Supabase error."}${migrationHelp}`);
+      }
+      if (!Array.isArray(data) || data.length !== count) {
+        throw new Error("Supabase returned an incomplete order-number sequence.");
+      }
+      return data.map((sequence) => formatOrderNumber(locationId, Number(sequence)));
+    }
+
+    const prefix = orderPrefixForLocation(locationId);
+    const escapedPrefix = prefix.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    const pattern = new RegExp(`^${escapedPrefix}-(\\d+)$`);
+    const lastNumber = orders.reduce((maximum, order) => {
+      if (order.locationId !== locationId) return maximum;
+      const match = String(order.id).match(pattern);
+      return match ? Math.max(maximum, Number(match[1]) || 0) : maximum;
+    }, 0);
+    const sequenceKey = workspaceLocalStorageKey(`shaafici-order-sequence-${locationId}-v1`);
+    const nextNumber = Math.max(lastNumber, Number(localStorage.getItem(sequenceKey)) || 0) + 1;
+    localStorage.setItem(sequenceKey, String(nextNumber + count - 1));
+    return Array.from({ length: count }, (_, index) => formatOrderNumber(locationId, nextNumber + index));
+  }
+
+  function normalizeLocalOrderNumbers(savedOrders) {
+    const byLocation = new Map();
+    const normalized = savedOrders.map((order) => {
+      const locationId = WORKSPACE_LOCATION_NAMES.has(order.locationId) ? order.locationId : DEFAULT_LOCATION_ID;
+      const normalizedOrder = { ...order, locationId };
+      if (!byLocation.has(locationId)) byLocation.set(locationId, []);
+      byLocation.get(locationId).push(normalizedOrder);
+      return normalizedOrder;
+    });
+
+    byLocation.forEach((locationOrders, locationId) => {
+      locationOrders.sort((left, right) =>
+        (Number(left.createdAt) || 0) - (Number(right.createdAt) || 0)
+        || left.id.localeCompare(right.id)
+      );
+      locationOrders.forEach((order, index) => {
+        order.id = formatOrderNumber(locationId, index + 1);
+      });
+    });
+    return normalized;
+  }
+
+  function clearAllocatedOrderId() {
+    orderIdAllocationGeneration += 1;
+    allocatedOrderId = "";
+    allocatedOrderLocationId = "";
+    pendingOrderIdAllocation = null;
+  }
+
+  async function nextOrderId(locationId = activeLocationId) {
+    if (allocatedOrderId && allocatedOrderLocationId === locationId) return allocatedOrderId;
+    const generation = orderIdAllocationGeneration;
+    if (pendingOrderIdAllocation?.locationId === locationId
+      && pendingOrderIdAllocation.generation === generation) {
+      return pendingOrderIdAllocation.promise;
+    }
+
+    const promise = allocateOrderNumbers(locationId).then(([id]) => {
+      if (generation === orderIdAllocationGeneration) {
+        allocatedOrderId = id;
+        allocatedOrderLocationId = locationId;
+      }
+      return id;
+    });
+    pendingOrderIdAllocation = { locationId, generation, promise };
+    try {
+      return await promise;
+    } finally {
+      if (pendingOrderIdAllocation?.promise === promise) pendingOrderIdAllocation = null;
+    }
+  }
+
+  async function assignOrderNumbers(ordersToNumber) {
+    const ordersByLocation = new Map();
+    ordersToNumber.forEach((order) => {
+      if (!ordersByLocation.has(order.locationId)) ordersByLocation.set(order.locationId, []);
+      ordersByLocation.get(order.locationId).push(order);
+    });
+    const numberedOrders = [];
+    for (const [locationId, locationOrders] of ordersByLocation) {
+      const allocatedIds = await allocateOrderNumbers(locationId, locationOrders.length);
+      numberedOrders.push(...locationOrders.map((order, index) => ({
+        ...order,
+        id: allocatedIds[index]
+      })));
+    }
+    return numberedOrders;
   }
 
   function formatLocationSaveError(error, action) {
@@ -6889,7 +7045,7 @@
     $("#preview-notes").textContent = data.get("notes") || "";
     $("#order-form-title").textContent = editingId ? "Edit order" : "Create an order";
     $("#order-id-label").textContent = editingId || "NEW ORDER";
-    $("#preview-id").textContent = editingId || "AG-NEW";
+    $("#preview-id").textContent = editingId || `${orderPrefixForLocation(activeLocationId)}-NEW`;
   }
 
   function renderPrintPreview(order) {
@@ -7604,11 +7760,11 @@
     }
   }
 
-  function readForm() {
+  async function readForm() {
     const data = new FormData(form);
     const previousOrder = orders.find((order) => order.id === editingId);
     return {
-      id: editingId || nextOrderId(),
+      id: editingId || await nextOrderId(previousOrder?.locationId || activeLocationId),
       locationId: previousOrder?.locationId || activeLocationId,
       customer: data.get("customer").trim(),
       branch: data.get("branch").trim(),
@@ -8144,7 +8300,12 @@
     const branch = $("#order-branch-filter").value.trim().toLocaleLowerCase();
     const driver = $("#order-driver-filter").value.trim().toLocaleLowerCase();
     const canReviewDeliveryDetails = ["owner", "admin"].includes(cloudRole);
-    $("#driver-notes-panel").hidden = !canReviewDeliveryDetails;
+    if (!canReviewDeliveryDetails) driverNotesPanelOpen = false;
+    const driverNotesToggle = $("#toggle-driver-notes");
+    driverNotesToggle.hidden = !canReviewDeliveryDetails;
+    driverNotesToggle.textContent = driverNotesPanelOpen ? "Hide Driver Notes" : "Driver Notes";
+    driverNotesToggle.setAttribute("aria-expanded", String(canReviewDeliveryDetails && driverNotesPanelOpen));
+    $("#driver-notes-panel").hidden = !canReviewDeliveryDetails || !driverNotesPanelOpen;
     $("#order-search").placeholder = canReviewDeliveryDetails
       ? "Search order, customer, product, driver, or note"
       : "Search order, customer, product, or driver";
@@ -9280,6 +9441,7 @@
   function resetForm() {
     form.reset();
     editingId = null;
+    clearAllocatedOrderId();
     clearPdfImportStatus();
     converterPinnedOpen = false;
     form.elements.preparedBy.value = currentPreparedBy;
@@ -9328,6 +9490,7 @@
     if ($("#new-order-view").classList.contains("active") && !confirmDiscardUnsavedOrder()) return;
     const order = orders.find((entry) => entry.id === id);
     if (!order || order.deletedAt) return;
+    clearAllocatedOrderId();
     clearPdfImportStatus();
     editingId = id;
     form.elements.customer.value = order.customer;
@@ -9406,7 +9569,14 @@
       if (savedOrder) openPrintPreview(savedOrder, "overview");
       return;
     }
-    const order = readForm();
+    let order;
+    try {
+      order = await readForm();
+    } catch (error) {
+      console.error("Could not prepare the order.", error);
+      showToast(error.message || "Could not allocate an order number.");
+      return;
+    }
     const invalidItem = order.items.find((item) => {
       const quantities = item.quantities || [{ quantity: item.quantity }];
       return !item.product || !quantities.some((pair) => pair.quantity > 0);
@@ -10091,9 +10261,20 @@
     }
     lockCloudApp();
   });
-  $("#print-order").addEventListener("click", () => {
+  $("#print-order").addEventListener("click", async () => {
     if (!form.reportValidity()) return;
-    const order = readForm();
+    if (offlineReadOnly && !editingId) {
+      showToast("Reconnect and reload before printing a new order.");
+      return;
+    }
+    let order;
+    try {
+      order = await readForm();
+    } catch (error) {
+      console.error("Could not prepare the order for printing.", error);
+      showToast(error.message || "Could not allocate an order number.");
+      return;
+    }
     const invalidItem = order.items.find((item) => {
       const quantities = item.quantities || [{ quantity: item.quantity }];
       return !item.product || !quantities.some((pair) => pair.quantity > 0);
@@ -10164,6 +10345,10 @@
   ["order-search", "order-branch-filter", "order-driver-filter"]
     .forEach((id) => $(`#${id}`).addEventListener("input", renderAllOrders));
   $("#status-filter").addEventListener("change", renderAllOrders);
+  $("#toggle-driver-notes").addEventListener("click", () => {
+    driverNotesPanelOpen = !driverNotesPanelOpen;
+    renderAllOrders();
+  });
   $("#driver-notes-search").addEventListener("input", renderAllOrders);
   $("#driver-notes-date-filter").addEventListener("input", renderAllOrders);
   $("#driver-notes-date-filter").addEventListener("change", renderAllOrders);
@@ -10461,12 +10646,13 @@
   if (cloudDeployment || isNativeAndroidApp()) {
     initializeOnlineMode();
   } else {
-    orders = loadOrders();
+    orders = normalizeLocalOrderNumbers(loadOrders());
     drivers = normalizeLocalDrivers(loadDrivers());
     try {
+      localStorage.setItem(workspaceLocalStorageKey(STORAGE_KEY), JSON.stringify(orders));
       localStorage.setItem(workspaceLocalStorageKey(DRIVERS_STORAGE_KEY), JSON.stringify(drivers));
     } catch (error) {
-      console.warn("Could not save normalized driver phone numbers.", error);
+      console.warn("Could not save normalized local workspace data.", error);
     }
     renderCreatedByOptions();
     applyYesterdayOrderTransfers().finally(renderLoadedApp);

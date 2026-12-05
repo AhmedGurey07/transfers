@@ -3030,6 +3030,16 @@
 
   async function loadCloudData(importLocalData, { render = true, saveSnapshot = true } = {}) {
     const isOwner = cloudRole === "owner";
+    if (isOwner) {
+      const { data: migratedDriverCount, error: migrationError } = await supabaseClient
+        .rpc("normalize_saved_driver_phones_063");
+      if (migrationError) {
+        console.error("Could not normalize saved driver phone numbers.", migrationError);
+        showToast(`Existing shared driver numbers were not changed. Apply supabase/migrations/20261205_driver_phone_prefix.sql in Supabase. ${migrationError.message}`);
+      } else if (Number(migratedDriverCount) > 0) {
+        showToast(`${migratedDriverCount} saved driver phone number${Number(migratedDriverCount) === 1 ? " was" : "s were"} updated with 063.`);
+      }
+    }
     const ownerDriverOrderSummariesPromise = isOwner
       ? loadOwnerDriverOrderSummaries()
       : Promise.resolve(null);
@@ -3147,10 +3157,10 @@
     }));
     if (importLocalData) {
       const knownDrivers = new Set(driverData.map((driver) => driverPhoneDigits(driver.phone)));
-      const localDrivers = loadDrivers();
+      const localDrivers = normalizeLocalDrivers(loadDrivers());
       if (isOwner && activeLocationId === DEFAULT_LOCATION_ID) {
         const knownPhones = new Set(localDrivers.map((driver) => driver.phone.trim()));
-        localDrivers.push(...loadDrivers(localStorage.getItem(DRIVERS_STORAGE_KEY) || "[]")
+        localDrivers.push(...normalizeLocalDrivers(loadDrivers(localStorage.getItem(DRIVERS_STORAGE_KEY) || "[]"))
           .filter((driver) => !knownPhones.has(driver.phone.trim())));
       }
       const missingDriversByPhone = new Map();
@@ -4421,10 +4431,12 @@
         driver && typeof driver.name === "string" && typeof driver.phone === "string"
         && driver.name.trim() && driver.phone.trim()
       ).map((driver) => ({
-        driverKey: typeof driver.driverKey === "string" ? driver.driverKey : "",
-        name: driver.name.trim(),
-        phone: driver.phone.trim()
-      }));
+          driverKey: typeof driver.driverKey === "string" && driver.driverKey
+            ? driver.driverKey
+            : globalDriverKey(driver.phone),
+          name: driver.name.trim(),
+          phone: driver.phone.trim()
+        }));
     } catch (error) {
       console.error("Could not load saved drivers.", error);
       showToast("Could not load saved drivers from this browser.");
@@ -4434,6 +4446,28 @@
 
   function driverPhoneDigits(phone) {
     return phone.replace(/\D/g, "");
+  }
+
+  function normalizeDriverPhone(phone) {
+    const digits = driverPhoneDigits(String(phone || ""));
+    if (!digits) return "";
+    return digits.startsWith("063") ? digits : `063${digits}`;
+  }
+
+  function normalizeLocalDrivers(savedDrivers) {
+    const seenPhones = new Set();
+    let duplicateCount = 0;
+    const normalizedDrivers = savedDrivers.map((driver) => {
+      const phone = normalizeDriverPhone(driver.phone);
+      const phoneDigits = driverPhoneDigits(phone);
+      if (seenPhones.has(phoneDigits)) duplicateCount += 1;
+      seenPhones.add(phoneDigits);
+      return { ...driver, phone, driverKey: globalDriverKey(phone) };
+    });
+    if (duplicateCount) {
+      showToast(`${duplicateCount} local saved driver number${duplicateCount === 1 ? " conflicts" : "s conflict"} after adding 063. Resolve the duplicate numbers before importing them online.`);
+    }
+    return normalizedDrivers;
   }
 
   function globalDriverKey(phone) {
@@ -4484,9 +4518,9 @@
   }
 
   function driverAccounts(driver) {
-    const phoneDigits = driverPhoneDigits(driver.phone);
+    const phoneDigits = driverPhoneDigits(normalizeDriverPhone(driver.phone));
     return workspaceUsers.filter((user) =>
-      user.role === "driver" && driverPhoneDigits(user.driverKey || "") === phoneDigits
+      user.role === "driver" && driverPhoneDigits(normalizeDriverPhone(user.driverKey || "")) === phoneDigits
     );
   }
 
@@ -4501,26 +4535,27 @@
 
   async function updateSavedDriver(originalDriver, name, phone) {
     if (!canManageSharedDrivers()) return false;
-    if (!name || name.length > 80 || !phone || !driverPhoneDigits(phone)) {
+    const normalizedPhone = normalizeDriverPhone(phone);
+    if (!name || name.length > 80 || driverPhoneDigits(normalizedPhone).length <= 3) {
       showToast("Enter a driver name and a valid phone number.");
       return false;
     }
-    const phoneDigits = driverPhoneDigits(phone);
+    const phoneDigits = driverPhoneDigits(normalizedPhone);
     if (drivers.some((driver) => driver.driverKey !== originalDriver.driverKey
       && driverPhoneDigits(driver.phone) === phoneDigits)) {
       showToast("This phone number is already registered to another driver.");
       return false;
     }
     const linkedAccounts = driverAccounts(originalDriver);
-    if (phone !== originalDriver.phone && linkedAccounts.length
+    if (normalizedPhone !== originalDriver.phone && linkedAccounts.length
       && !window.confirm(`Changing this phone number will disconnect ${linkedAccounts.length} linked Driver account${linkedAccounts.length === 1 ? "" : "s"} until you update their saved-driver assignment. Existing orders will keep their saved details. Continue?`)) {
       return false;
     }
     const nextDriver = {
       ...originalDriver,
-      driverKey: globalDriverKey(phone),
+      driverKey: globalDriverKey(normalizedPhone),
       name,
-      phone
+      phone: normalizedPhone
     };
     try {
       const { data, error } = await supabaseClient.from("drivers")
@@ -5609,8 +5644,8 @@
       return false;
     }
     const name = nameInput.value.trim();
-    const phone = phoneInput.value.trim();
-    if (!name || !phone || !driverPhoneDigits(phone)) {
+    const phone = normalizeDriverPhone(phoneInput.value);
+    if (!name || driverPhoneDigits(phone).length <= 3) {
       showToast("Enter a driver name and a valid phone number.");
       return;
     }
@@ -9774,6 +9809,19 @@
   $("#save-driver").addEventListener("click", () => {
     saveDriver($("#saved-driver-name"), $("#saved-driver-phone"), true);
   });
+  $("#saved-driver-phone").addEventListener("focus", (event) => {
+    const input = event.currentTarget;
+    if (!input.value) input.value = "063";
+    input.setSelectionRange(input.value.length, input.value.length);
+  });
+  $("#saved-driver-phone").addEventListener("input", (event) => {
+    const input = event.currentTarget;
+    const normalized = normalizeDriverPhone(input.value);
+    if (normalized !== input.value) {
+      input.value = normalized;
+      input.setSelectionRange(normalized.length, normalized.length);
+    }
+  });
   $("#toggle-driver-directory").addEventListener("click", () => {
     driversDirectoryVisible = !driversDirectoryVisible;
     renderDriverDirectory();
@@ -10384,7 +10432,12 @@
     initializeOnlineMode();
   } else {
     orders = loadOrders();
-    drivers = loadDrivers();
+    drivers = normalizeLocalDrivers(loadDrivers());
+    try {
+      localStorage.setItem(workspaceLocalStorageKey(DRIVERS_STORAGE_KEY), JSON.stringify(drivers));
+    } catch (error) {
+      console.warn("Could not save normalized driver phone numbers.", error);
+    }
     renderCreatedByOptions();
     applyYesterdayOrderTransfers().finally(renderLoadedApp);
   }

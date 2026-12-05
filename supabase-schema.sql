@@ -214,6 +214,92 @@ as $$
   where user_id = auth.uid()
 $$;
 
+create or replace function public.normalize_saved_driver_phones_063()
+returns integer
+language plpgsql
+security definer
+set search_path = public, pg_temp
+as $$
+declare
+  updated_count integer;
+begin
+  if auth.uid() is null or public.current_workspace_role() is distinct from 'owner' then
+    raise exception 'Only the workspace owner can normalize saved driver phone numbers.'
+      using errcode = '42501';
+  end if;
+
+  if exists (
+    with mapped as (
+      select driver_key,
+        regexp_replace(coalesce(phone, ''), '[^0-9]', '', 'g') as old_digits,
+        case
+          when regexp_replace(coalesce(phone, ''), '[^0-9]', '', 'g') like '063%'
+            then regexp_replace(coalesce(phone, ''), '[^0-9]', '', 'g')
+          else '063' || regexp_replace(coalesce(phone, ''), '[^0-9]', '', 'g')
+        end as new_phone
+      from public.drivers
+      where regexp_replace(coalesce(phone, ''), '[^0-9]', '', 'g') <> ''
+    )
+    select 1
+    from mapped
+    join public.drivers existing
+      on regexp_replace(coalesce(existing.phone, ''), '[^0-9]', '', 'g') = mapped.new_phone
+    where existing.driver_key <> mapped.driver_key
+      and mapped.new_phone <> mapped.old_digits
+  ) then
+    raise exception 'Adding 063 would create duplicate saved driver phone numbers. Resolve the duplicate drivers, then retry.'
+      using errcode = '23505';
+  end if;
+
+  with mapped as (
+    select phone as old_phone,
+      regexp_replace(coalesce(phone, ''), '[^0-9]', '', 'g') as old_digits,
+      case
+        when regexp_replace(coalesce(phone, ''), '[^0-9]', '', 'g') like '063%'
+          then regexp_replace(coalesce(phone, ''), '[^0-9]', '', 'g')
+        else '063' || regexp_replace(coalesce(phone, ''), '[^0-9]', '', 'g')
+      end as new_phone
+    from public.drivers
+    where regexp_replace(coalesce(phone, ''), '[^0-9]', '', 'g') <> ''
+  )
+  update public.workspace_user_roles as user_role
+  set driver_key = mapped.new_phone,
+      updated_at = now()
+  from mapped
+  where user_role.role = 'driver'
+    and mapped.new_phone <> mapped.old_phone
+    and (
+      user_role.driver_key = mapped.old_phone
+      or regexp_replace(coalesce(user_role.driver_key, ''), '[^0-9]', '', 'g') = mapped.old_digits
+    );
+
+  update public.drivers
+  set phone = case
+        when regexp_replace(coalesce(phone, ''), '[^0-9]', '', 'g') like '063%'
+          then regexp_replace(coalesce(phone, ''), '[^0-9]', '', 'g')
+        else '063' || regexp_replace(coalesce(phone, ''), '[^0-9]', '', 'g')
+      end,
+      driver_key = 'global:' || case
+        when regexp_replace(coalesce(phone, ''), '[^0-9]', '', 'g') like '063%'
+          then regexp_replace(coalesce(phone, ''), '[^0-9]', '', 'g')
+        else '063' || regexp_replace(coalesce(phone, ''), '[^0-9]', '', 'g')
+      end,
+      updated_at = now()
+  where regexp_replace(coalesce(phone, ''), '[^0-9]', '', 'g') <> ''
+    and phone <> case
+      when regexp_replace(coalesce(phone, ''), '[^0-9]', '', 'g') like '063%'
+        then regexp_replace(coalesce(phone, ''), '[^0-9]', '', 'g')
+      else '063' || regexp_replace(coalesce(phone, ''), '[^0-9]', '', 'g')
+    end;
+
+  get diagnostics updated_count = row_count;
+  return updated_count;
+end
+$$;
+
+revoke all on function public.normalize_saved_driver_phones_063() from public, anon;
+grant execute on function public.normalize_saved_driver_phones_063() to authenticated;
+
 create or replace function public.current_workspace_driver_key()
 returns text
 language sql

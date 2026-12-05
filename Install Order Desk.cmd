@@ -11,20 +11,19 @@ powershell.exe -NoLogo -NoProfile -ExecutionPolicy Bypass -Command ^
   "$desktop = [Environment]::GetFolderPath('Desktop');" ^
   "$startMenu = Join-Path $env:APPDATA 'Microsoft\Windows\Start Menu\Programs';" ^
   "foreach ($folder in @($desktop, $startMenu)) {" ^
-  "  $urlFile = Join-Path $folder 'SHAAFICI Order Desk.url';" ^
-  "  if (Test-Path $urlFile) { Remove-Item -LiteralPath $urlFile -Force; }" ^
-  "  $shortcutFile = Join-Path $folder 'SHAAFICI Order Desk.lnk';" ^
+  "  foreach ($legacyName in @('SHAAFICI Order Desk.url', 'SHAAFICI Order Desk.lnk')) { $legacyPath = Join-Path $folder $legacyName; if (Test-Path $legacyPath) { Remove-Item -LiteralPath $legacyPath -Force; } }" ^
+  "  $shortcutFile = Join-Path $folder 'SHAAFICI Inventory.lnk';" ^
   "  $shell = New-Object -ComObject WScript.Shell;" ^
   "  $shortcut = $shell.CreateShortcut($shortcutFile);" ^
   "  $shortcut.TargetPath = $edge;" ^
   "$shortcut.Arguments = ('--app=' + $site + ' --start-maximized --no-first-run --disable-features=msEdgeSidebarV2');" ^
   "  $shortcut.WorkingDirectory = $folder;" ^
-  "  $shortcut.Description = 'Open SHAAFICI Order Desk online';" ^
+  "  $shortcut.Description = 'Open SHAAFICI Inventory online';" ^
   "  $shortcut.IconLocation = $icon;" ^
   "  $shortcut.Save();" ^
   "}" ^
   "$shellApp = New-Object -ComObject Shell.Application;" ^
-  "$startItem = $shellApp.Namespace($startMenu).ParseName('SHAAFICI Order Desk.lnk');" ^
+  "$startItem = $shellApp.Namespace($startMenu).ParseName('SHAAFICI Inventory.lnk');" ^
   "if ($startItem) { foreach ($verb in $startItem.Verbs()) { if ($verb.Name -match 'taskbar|t[aâ]skleiste|barra de tareas|barre des tâches') { $verb.DoIt(); break; } }" ^
   "}"
 
@@ -34,7 +33,7 @@ if errorlevel 1 (
   exit /b 1
 )
 
-echo SHAAFICI Order Desk was added to your Desktop and Start menu.
+echo SHAAFICI Inventory was added to your Desktop and Start menu.
 echo These shortcuts open the online website:
 echo https://ahmedgurey07.github.io/transfers/
 pause

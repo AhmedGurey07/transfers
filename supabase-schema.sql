@@ -228,71 +228,144 @@ begin
       using errcode = '42501';
   end if;
 
-  if exists (
-    with mapped as (
-      select driver_key,
-        regexp_replace(coalesce(phone, ''), '[^0-9]', '', 'g') as old_digits,
-        case
-          when regexp_replace(coalesce(phone, ''), '[^0-9]', '', 'g') like '063%'
-            then regexp_replace(coalesce(phone, ''), '[^0-9]', '', 'g')
-          else '063' || regexp_replace(coalesce(phone, ''), '[^0-9]', '', 'g')
-        end as new_phone
-      from public.drivers
-      where regexp_replace(coalesce(phone, ''), '[^0-9]', '', 'g') <> ''
-    )
-    select 1
-    from mapped
-    join public.drivers existing
-      on regexp_replace(coalesce(existing.phone, ''), '[^0-9]', '', 'g') = mapped.new_phone
-    where existing.driver_key <> mapped.driver_key
-      and mapped.new_phone <> mapped.old_digits
-  ) then
-    raise exception 'Adding 063 would create duplicate saved driver phone numbers. Resolve the duplicate drivers, then retry.'
-      using errcode = '23505';
-  end if;
+  drop table if exists pg_temp.driver_phone_merge_map;
+  create temporary table driver_phone_merge_map (
+    old_driver_key text primary key,
+    old_phone text not null,
+    old_digits text not null,
+    new_phone text not null,
+    driver_name text not null,
+    winner_driver_key text not null,
+    winner_name text not null
+  ) on commit drop;
 
-  with mapped as (
-    select phone as old_phone,
-      regexp_replace(coalesce(phone, ''), '[^0-9]', '', 'g') as old_digits,
-      case
-        when regexp_replace(coalesce(phone, ''), '[^0-9]', '', 'g') like '063%'
-          then regexp_replace(coalesce(phone, ''), '[^0-9]', '', 'g')
-        else '063' || regexp_replace(coalesce(phone, ''), '[^0-9]', '', 'g')
-      end as new_phone
-    from public.drivers
-    where regexp_replace(coalesce(phone, ''), '[^0-9]', '', 'g') <> ''
+  insert into pg_temp.driver_phone_merge_map (
+    old_driver_key, old_phone, old_digits, new_phone, driver_name, winner_driver_key, winner_name
   )
+  with driver_stats as (
+    select driver.driver_key as old_driver_key,
+      driver.phone as old_phone,
+      digits.old_digits,
+      case
+        when digits.old_digits like '063%' then digits.old_digits
+        else '063' || digits.old_digits
+      end as new_phone,
+      driver.name as driver_name,
+      (
+        select count(*)
+        from public.orders order_record
+        where order_record.location_id is not null
+          and case
+            when coalesce(order_record.data->>'deletedAt', '') ~ '^[0-9]+(\.[0-9]+)?$'
+              then (order_record.data->>'deletedAt')::numeric
+            else 0
+          end = 0
+          and lower(trim(coalesce(order_record.data->>'driver', ''))) = lower(trim(driver.name))
+      ) as name_order_count,
+      (
+        select count(*)
+        from public.orders order_record
+        cross join lateral (
+          select regexp_replace(coalesce(order_record.data->>'driverPhone', ''), '[^0-9]', '', 'g') as order_digits
+        ) order_phone
+        where order_record.location_id is not null
+          and case
+            when coalesce(order_record.data->>'deletedAt', '') ~ '^[0-9]+(\.[0-9]+)?$'
+              then (order_record.data->>'deletedAt')::numeric
+            else 0
+          end = 0
+          and case
+            when order_phone.order_digits like '063%' then order_phone.order_digits
+            else '063' || order_phone.order_digits
+          end = case
+            when digits.old_digits like '063%' then digits.old_digits
+            else '063' || digits.old_digits
+          end
+      ) as phone_order_count
+    from public.drivers driver
+    cross join lateral (
+      select regexp_replace(coalesce(driver.phone, ''), '[^0-9]', '', 'g') as old_digits
+    ) digits
+    where digits.old_digits <> ''
+  ), ranked_drivers as (
+    select driver_stats.*,
+      first_value(old_driver_key) over (
+        partition by new_phone
+        order by name_order_count desc, phone_order_count desc,
+          (old_digits like '063%') desc, lower(driver_name), old_driver_key
+      ) as winner_driver_key,
+      first_value(driver_name) over (
+        partition by new_phone
+        order by name_order_count desc, phone_order_count desc,
+          (old_digits like '063%') desc, lower(driver_name), old_driver_key
+      ) as winner_name
+    from driver_stats
+  )
+  select old_driver_key, old_phone, old_digits, new_phone, driver_name, winner_driver_key, winner_name
+  from ranked_drivers;
+
+  select count(*)::integer
+  into updated_count
+  from pg_temp.driver_phone_merge_map
+  where old_driver_key <> winner_driver_key
+    or old_phone <> new_phone
+    or old_driver_key <> 'global:' || new_phone;
+
   update public.workspace_user_roles as user_role
-  set driver_key = mapped.new_phone,
+  set driver_key = driver_map.new_phone,
       updated_at = now()
-  from mapped
+  from pg_temp.driver_phone_merge_map driver_map
   where user_role.role = 'driver'
-    and mapped.new_phone <> mapped.old_phone
+    and driver_map.new_phone <> driver_map.old_phone
     and (
-      user_role.driver_key = mapped.old_phone
-      or regexp_replace(coalesce(user_role.driver_key, ''), '[^0-9]', '', 'g') = mapped.old_digits
+      user_role.driver_key = driver_map.old_phone
+      or regexp_replace(coalesce(user_role.driver_key, ''), '[^0-9]', '', 'g') = driver_map.old_digits
     );
 
-  update public.drivers
-  set phone = case
-        when regexp_replace(coalesce(phone, ''), '[^0-9]', '', 'g') like '063%'
-          then regexp_replace(coalesce(phone, ''), '[^0-9]', '', 'g')
-        else '063' || regexp_replace(coalesce(phone, ''), '[^0-9]', '', 'g')
-      end,
-      driver_key = 'global:' || case
-        when regexp_replace(coalesce(phone, ''), '[^0-9]', '', 'g') like '063%'
-          then regexp_replace(coalesce(phone, ''), '[^0-9]', '', 'g')
-        else '063' || regexp_replace(coalesce(phone, ''), '[^0-9]', '', 'g')
-      end,
+  with order_phones as (
+    select order_record.id,
+      digits.old_digits,
+      case
+        when digits.old_digits like '063%' then digits.old_digits
+        else '063' || digits.old_digits
+      end as new_phone
+    from public.orders order_record
+    cross join lateral (
+      select regexp_replace(coalesce(order_record.data->>'driverPhone', ''), '[^0-9]', '', 'g') as old_digits
+    ) digits
+    where digits.old_digits <> ''
+  )
+  update public.orders as order_record
+  set data = jsonb_set(order_record.data, '{driverPhone}', to_jsonb(order_phones.new_phone), true),
       updated_at = now()
-  where regexp_replace(coalesce(phone, ''), '[^0-9]', '', 'g') <> ''
-    and phone <> case
-      when regexp_replace(coalesce(phone, ''), '[^0-9]', '', 'g') like '063%'
-        then regexp_replace(coalesce(phone, ''), '[^0-9]', '', 'g')
-      else '063' || regexp_replace(coalesce(phone, ''), '[^0-9]', '', 'g')
-    end;
+  from order_phones
+  where order_record.id = order_phones.id
+    and order_record.data->>'driverPhone' <> order_phones.new_phone
+    and exists (
+      select 1
+      from pg_temp.driver_phone_merge_map driver_map
+      where driver_map.new_phone = order_phones.new_phone
+    );
 
-  get diagnostics updated_count = row_count;
+  delete from public.drivers as driver
+  using pg_temp.driver_phone_merge_map as driver_map
+  where driver.driver_key = driver_map.old_driver_key
+    and driver_map.old_driver_key <> driver_map.winner_driver_key;
+
+  update public.drivers as driver
+  set name = driver_map.winner_name,
+      phone = driver_map.new_phone,
+      driver_key = 'global:' || driver_map.new_phone,
+      updated_at = now()
+  from pg_temp.driver_phone_merge_map driver_map
+  where driver.driver_key = driver_map.winner_driver_key
+    and driver_map.old_driver_key = driver_map.winner_driver_key
+    and (
+      driver.name <> driver_map.winner_name
+      or driver.phone <> driver_map.new_phone
+      or driver.driver_key <> 'global:' || driver_map.new_phone
+    );
+
   return updated_count;
 end
 $$;

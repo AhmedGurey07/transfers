@@ -6,13 +6,13 @@
   <meta name="theme-color" content="#f5f6f2">
   <link rel="manifest" href="manifest.webmanifest?v=202611232334">
   <link rel="icon" type="image/png" sizes="512x512" href="shaafici-app-icon.png?v=202611232259">
-  <title>SHAAFICI — Order Desk</title>
-  <link rel="stylesheet" href="styles.css?v=web-35">
+  <title>SHAAFICI — Inventory</title>
+  <link rel="stylesheet" href="styles.css?v=web-37">
   <script src="supabase-config.js"></script>
   <script src="products.js" defer></script>
   <script src="vendor/pdfjs/pdf.min.js" defer></script>
   <script src="vendor/html2canvas/html2canvas.min.js" defer></script>
-  <script src="app.js?v=web-35" defer></script>
+  <script src="app.js?v=web-37" defer></script>
 </head>
 <body>
   <section class="auth-gate" id="app-update-gate" aria-labelledby="app-update-title" hidden>
@@ -28,7 +28,7 @@
   <section class="auth-gate" id="auth-gate" aria-labelledby="auth-title" hidden>
     <form class="auth-card" id="auth-form">
       <img class="theme-aware-logo" src="shaafici-wordmark-light.png" data-light-src="shaafici-wordmark-light.png" data-dark-src="shaafici-wordmark-dark.png" alt="SHAAFICI">
-      <p class="eyebrow">SHAAFICI · ORDER DESK</p>
+      <p class="eyebrow">SHAAFICI · INVENTORY</p>
       <h1 id="auth-title">Sign in to your workspace</h1>
       <p class="auth-copy">Your orders and saved drivers are stored securely online.</p>
       <label class="auth-field">Email
@@ -70,7 +70,7 @@
   <div class="app-shell" id="app-shell" hidden>
     <button class="mobile-nav-backdrop" id="mobile-nav-backdrop" type="button" aria-label="Close navigation" hidden></button>
     <aside class="sidebar" id="app-sidebar">
-      <a class="brand" href="#" aria-label="SHAAFICI Order Desk home">
+      <a class="brand" href="#" aria-label="SHAAFICI Inventory home">
         <span class="brand-lockup">
           <img class="brand-logo theme-aware-logo" src="shaafici-wordmark-light.png" data-light-src="shaafici-wordmark-light.png" data-dark-src="shaafici-wordmark-dark.png" alt="SHAAFICI">
           <span class="brand-location-label sidebar-brand-location" id="sidebar-brand-location"></span>
@@ -215,7 +215,7 @@
       <section class="view" id="catalog-view" aria-labelledby="catalog-title">
         <div class="page-heading"><div><p class="eyebrow">WAREHOUSE WORKBOOK</p><h1 id="catalog-title">Product catalog</h1><p class="welcome-copy" id="catalog-location-description">Products and quantities loaded from the warehouse Excel workbook.</p></div><div class="catalog-actions"><button class="button button-secondary" type="button" id="add-catalog-product">Add product</button><button class="button button-secondary" type="button" id="export-catalog">Export filtered data</button><button class="button button-secondary" type="button" id="upload-workbook">Upload Excel workbook</button><input id="workbook-file" type="file" accept=".xls,.xlsx,.xlsm,application/vnd.ms-excel,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,application/vnd.ms-excel.sheet.macroEnabled.12" hidden><span class="item-count"><span id="catalog-view-count">0</span> products</span></div></div>
         <div class="low-stock-settings panel" role="note">Low-stock range: UOM/N from 1 through 20, inclusive. Ended products are shown separately.</div>
-        <div class="filter-bar"><label class="search-box"><span>⌕</span><input id="catalog-search" type="search" placeholder="Search product, code, unit, or quantity" aria-label="Search product catalog"></label></div>
+        <div class="filter-bar"><label class="search-box"><span>⌕</span><input id="catalog-search" type="search" placeholder="Search product, code, unit, quantity, or STS" aria-label="Search product catalog by product, code, unit, quantity, or status"></label></div>
         <div class="catalog-overview-filter" id="catalog-overview-filter" hidden><span id="catalog-overview-filter-label"></span><button class="text-button" type="button" id="catalog-overview-filter-clear">Show all products</button></div>
         <div class="catalog-filter-panel" id="catalog-filter-panel" aria-label="Catalog filters">
           <div class="catalog-filter-fields">

@@ -2201,7 +2201,7 @@
     const fileApp = location.protocol === "file:";
     const localServer = fileApp || location.protocol === "http:" && ["127.0.0.1", "localhost"].includes(location.hostname);
     if (!localServer) {
-      setSyncStatus("Database saved · Excel sync requires Start Order Desk.cmd.", true);
+      setSyncStatus("Database saved · Excel sync requires the local sync server.", true);
       return false;
     }
     const apiBase = fileApp ? "http://127.0.0.1:8765" : "";
@@ -2681,7 +2681,7 @@
     const fileApp = location.protocol === "file:";
     const localServer = location.protocol === "http:" && ["127.0.0.1", "localhost"].includes(location.hostname);
     if (!fileApp && !localServer) {
-      setSyncStatus("Live sync off — open Start Order Desk.cmd.");
+      setSyncStatus("Live sync off — start the local sync server.");
       return;
     }
     if (syncInProgress) return;
@@ -3037,7 +3037,7 @@
         console.error("Could not normalize saved driver phone numbers.", migrationError);
         showToast(`Existing shared driver numbers were not changed. Apply supabase/migrations/20261205_driver_phone_prefix.sql in Supabase. ${migrationError.message}`);
       } else if (Number(migratedDriverCount) > 0) {
-        showToast(`${migratedDriverCount} saved driver phone number${Number(migratedDriverCount) === 1 ? " was" : "s were"} updated with 063.`);
+        showToast(`${migratedDriverCount} saved driver record${Number(migratedDriverCount) === 1 ? " was" : "s were"} normalized or merged. Names with the most orders were kept.`);
       }
     }
     const ownerDriverOrderSummariesPromise = isOwner
@@ -3157,10 +3157,13 @@
     }));
     if (importLocalData) {
       const knownDrivers = new Set(driverData.map((driver) => driverPhoneDigits(driver.phone)));
-      const localDrivers = normalizeLocalDrivers(loadDrivers());
+      const localDrivers = normalizeLocalDrivers(loadDrivers(), loadOrders(orderData));
       if (isOwner && activeLocationId === DEFAULT_LOCATION_ID) {
         const knownPhones = new Set(localDrivers.map((driver) => driver.phone.trim()));
-        localDrivers.push(...normalizeLocalDrivers(loadDrivers(localStorage.getItem(DRIVERS_STORAGE_KEY) || "[]"))
+        localDrivers.push(...normalizeLocalDrivers(
+          loadDrivers(localStorage.getItem(DRIVERS_STORAGE_KEY) || "[]"),
+          loadOrders(orderData)
+        )
           .filter((driver) => !knownPhones.has(driver.phone.trim())));
       }
       const missingDriversByPhone = new Map();
@@ -3796,7 +3799,7 @@
       const backup = JSON.parse(await file.text());
       if (!backup || backup.format !== "shaafici-order-desk-backup" || ![1, 2].includes(backup.version)
         || !Array.isArray(backup.orders) || !Array.isArray(backup.drivers)) {
-        throw new Error("This is not a supported Order Desk backup file.");
+        throw new Error("This is not a supported SHAAFICI Inventory backup file.");
       }
       const backupReturns = backup.version === 2 ? backup.returnedTiles : [];
       if (backup.version === 2 && (!Array.isArray(backupReturns) || !backup.catalog
@@ -3845,7 +3848,7 @@
       status.textContent = `Restored ${restoredOrders} orders, ${restoredDrivers} drivers, ${restoredReturns} returns, and ${restoredProducts} products. Existing online records were kept.`;
       showToast(`Backup restored. ${restoredOrders + restoredDrivers + restoredReturns + restoredProducts} new records added.`);
     } catch (error) {
-      console.error("Could not import the Order Desk backup.", error);
+      console.error("Could not import the SHAAFICI Inventory backup.", error);
       status.classList.add("error");
       status.textContent = error.message || "Could not import this backup file.";
     }
@@ -4146,7 +4149,7 @@
       if (result?.permissionRequired) {
         button.disabled = false;
         button.textContent = "Continue update";
-        appUpdateStatus("Allow installs from SHAAFICI Order Desk in Android settings, then tap Continue update.");
+        appUpdateStatus("Allow installs from SHAAFICI Inventory in Android settings, then tap Continue update.");
         return;
       }
       button.textContent = "Waiting for Android installer";
@@ -4454,18 +4457,45 @@
     return digits.startsWith("063") ? digits : `063${digits}`;
   }
 
-  function normalizeLocalDrivers(savedDrivers) {
-    const seenPhones = new Set();
-    let duplicateCount = 0;
-    const normalizedDrivers = savedDrivers.map((driver) => {
-      const phone = normalizeDriverPhone(driver.phone);
-      const phoneDigits = driverPhoneDigits(phone);
-      if (seenPhones.has(phoneDigits)) duplicateCount += 1;
-      seenPhones.add(phoneDigits);
-      return { ...driver, phone, driverKey: globalDriverKey(phone) };
+  function normalizeLocalDrivers(savedDrivers, orderList = orders) {
+    const groups = new Map();
+    const nameOrderCounts = new Map();
+    const phoneOrderCounts = new Map();
+    orderList.forEach((order) => {
+      if (order.deletedAt) return;
+      const name = String(order.driver || "").trim().toLocaleLowerCase();
+      const phone = normalizeDriverPhone(order.driverPhone || "");
+      if (name) nameOrderCounts.set(name, (nameOrderCounts.get(name) || 0) + 1);
+      if (phone) phoneOrderCounts.set(phone, (phoneOrderCounts.get(phone) || 0) + 1);
     });
-    if (duplicateCount) {
-      showToast(`${duplicateCount} local saved driver number${duplicateCount === 1 ? " conflicts" : "s conflict"} after adding 063. Resolve the duplicate numbers before importing them online.`);
+    savedDrivers.forEach((driver) => {
+      const phone = normalizeDriverPhone(driver.phone);
+      if (!groups.has(phone)) groups.set(phone, []);
+      groups.get(phone).push({
+        ...driver,
+        phone,
+        hadPrefix: driverPhoneDigits(driver.phone).startsWith("063")
+      });
+    });
+    let mergedCount = 0;
+    const normalizedDrivers = [];
+    groups.forEach((group, phone) => {
+      group.sort((left, right) =>
+        (nameOrderCounts.get(right.name.trim().toLocaleLowerCase()) || 0)
+          - (nameOrderCounts.get(left.name.trim().toLocaleLowerCase()) || 0)
+        || (phoneOrderCounts.get(right.phone) || 0) - (phoneOrderCounts.get(left.phone) || 0)
+        || Number(right.hadPrefix) - Number(left.hadPrefix)
+        || left.name.localeCompare(right.name, undefined, { sensitivity: "base" })
+      );
+      mergedCount += group.length - 1;
+      normalizedDrivers.push({
+        driverKey: globalDriverKey(phone),
+        name: group[0].name,
+        phone
+      });
+    });
+    if (mergedCount) {
+      showToast(`${mergedCount} duplicate local driver record${mergedCount === 1 ? " was" : "s were"} merged. Names with the most orders were kept.`);
     }
     return normalizedDrivers;
   }
@@ -4989,10 +5019,10 @@
 
   function getOrdersForDriver(driver, dateRange = null) {
     const driverName = driver.name.trim().toLocaleLowerCase();
-    const driverPhone = driver.phone.replace(/\D/g, "");
+    const driverPhone = driverPhoneDigits(normalizeDriverPhone(driver.phone));
     return orders.filter((order) => {
       if (order.deletedAt) return false;
-      const orderPhone = order.driverPhone.replace(/\D/g, "");
+      const orderPhone = driverPhoneDigits(normalizeDriverPhone(order.driverPhone));
       const assignedToDriver = order.driver.trim().toLocaleLowerCase() === driverName
         || Boolean(driverPhone && orderPhone === driverPhone);
       if (!assignedToDriver || !dateRange) return assignedToDriver;
@@ -5087,11 +5117,11 @@
       const name = String(order.driver || "").trim();
       const phone = String(order.driverPhone || "").trim();
       const normalizedName = name.toLocaleLowerCase();
-      const normalizedPhone = phone.replace(/\D/g, "");
+      const normalizedPhone = driverPhoneDigits(normalizeDriverPhone(phone));
       if (!name && !phone) return;
       const isRegistered = drivers.some((driver) =>
         driver.name.trim().toLocaleLowerCase() === normalizedName
-        || Boolean(normalizedPhone && driver.phone.replace(/\D/g, "") === normalizedPhone)
+        || Boolean(normalizedPhone && driverPhoneDigits(normalizeDriverPhone(driver.phone)) === normalizedPhone)
       );
       if (isRegistered) return;
 
@@ -8324,7 +8354,7 @@
         timestamp,
         orderId: order.id,
         customer: order.customer,
-        actor: "Order Desk",
+        actor: "SHAAFICI Inventory",
         message: `${status} order overdue`
       };
     });
@@ -8511,7 +8541,7 @@
       message: `${frequency === "daily" ? "Daily" : "Weekly"} report: ${active.length} orders, ${pending} pending, ${overdue} overdue, ${lowStock} low-stock products.`,
       orderId: "Scheduled report",
       customer: "Workspace summary",
-      actor: "Order Desk"
+      actor: "SHAAFICI Inventory"
     };
     const key = scheduledReportKey("events");
     const priorEvents = JSON.parse(localStorage.getItem(key) || "[]");

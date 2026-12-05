@@ -356,7 +356,7 @@ const server = http.createServer(async (request, response) => {
 server.listen(port, "127.0.0.1", () => {
   const apiAddress = `http://127.0.0.1:${port}/`;
   const appAddress = pathToFileURL(path.join(root, "index.html")).href;
-  console.log(`SHAAFICI Order Desk live sync is running at ${apiAddress}`);
+  console.log(`SHAAFICI Inventory live sync is running at ${apiAddress}`);
   execFile("cmd.exe", ["/c", "start", "", appAddress], { windowsHide: true }, (error) => {
     if (error) console.error(`Could not open the browser automatically: ${error.message}`);
   });

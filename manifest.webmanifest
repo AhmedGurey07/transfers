@@ -1,7 +1,7 @@
 {
-  "name": "SHAAFICI Order Desk",
-  "short_name": "Order Desk",
-  "description": "SHAAFICI warehouse order management",
+  "name": "SHAAFICI Inventory",
+  "short_name": "Inventory",
+  "description": "SHAAFICI warehouse inventory and order management",
   "start_url": "./",
   "scope": "./",
   "display": "standalone",

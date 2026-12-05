@@ -1,4 +1,4 @@
-# Put Order Desk online
+# Put SHAAFICI Inventory online
 
 The GitHub Pages site is static, so it needs a hosted database. This setup uses Supabase for sign-in, shared orders, and drivers; GitHub Pages continues to host the website.
 
@@ -101,7 +101,7 @@ The owner can delete a product from any location's catalog, and a branch admin c
 
 **All orders** groups transfers by order date automatically. Click a date heading or choose an exact date to show that day's transfers; use **All dates** to clear date filters. The From/To filters can show a date range, and selecting **All orders** in the navigation resets the filters. Search fields also match order dates, and the All orders navigation badge counts active transfers on the selected date(s), or all active transfers when no date is selected. Other filters include branch, driver, product, and status. Owners and admins can search driver delivery notes and see matching orders in a separate **Orders with driver notes** section above the full order list. Filter those notes by text or exact date. Marking a note **Received** hides it from the unfiltered table, but received notes still appear when they match an active search; received status syncs with the order and resets if its driver note changes. **Overdue** uses calendar days: Pending orders are flagged after 2 days and In progress orders after 1 day.
 
-New saved drivers use the **063** phone prefix. To migrate existing shared driver numbers and preserve linked driver accounts, apply `supabase/migrations/20261205_driver_phone_prefix.sql` in the Supabase SQL Editor. The owner app runs the migration when loading shared drivers. If the SQL function is missing or numbers conflict, the app still loads the workspace and warns that shared numbers remain unchanged until the issue is resolved.
+New saved drivers use the **063** phone prefix. To migrate existing shared driver numbers and preserve linked driver accounts, apply `supabase/migrations/20261205_driver_phone_prefix.sql` in the Supabase SQL Editor. The owner app runs the migration when loading shared drivers. When numbers become identical after adding 063, the records are combined; the saved name with the most matching orders is retained, and linked driver accounts are moved to that record.
 
 When a PDF product code matches one catalog item, the imported order uses the exact product name saved in the catalog, even if the PDF description differs. If the code matches multiple catalog variants, the imported order shows a required **Select catalog item** dropdown. If a numeric slash-suffix code has no exact catalog match, variants with the same base code are offered instead. Choose the exact variant so saving the order subtracts its quantity from that product's **TAKEN** value. Products may share a code while having different descriptions, even when their **Q/ITEM** values match. If descriptions are identical, their **Q/ITEM** values must differ so the order form can select the correct stock entry.
 
@@ -115,15 +115,15 @@ For an existing Supabase project, apply the branch-admin migration described abo
 
 The owner can export or restore a version-2 JSON backup for any selected location. A branch admin can back up or restore only the assigned branch. Each backup covers one location's orders, returned tiles, and catalog data/settings, and includes the shared driver directory; the owner selects each location separately for a full multi-location backup. Backups never include Supabase accounts or passwords. Restore adds records that are missing online; matching existing orders, drivers, returns, and products are preserved. Saved catalog settings are restored for the backup location. Keep downloaded backups in a secure location. Version-1 backups containing orders and drivers remain supported.
 
-## Find Order Desk easily on a Windows PC
+## Find SHAAFICI Inventory easily on a Windows PC
 
 ### Local version
 
 1. Double-click `Install Order Desk.cmd` in the project folder.
-2. Open **SHAAFICI Order Desk** from the Desktop or Windows Start menu.
+2. Open **SHAAFICI Inventory** from the Desktop or Windows Start menu.
 
-These shortcuts open the online website in an app-style window without browser tabs or an address bar, and use the SHAAFICI logo. Microsoft Edge supplies the Windows web-app runtime; it does not open a normal browser window. The installer also attempts to pin the Start menu shortcut to the taskbar. If Windows does not allow automatic pinning, right-click **SHAAFICI Order Desk** in the Start menu and choose **Pin to taskbar**. To remove the shortcuts, delete **SHAAFICI Order Desk.lnk** from the Desktop and Start menu.
+These shortcuts open the online website in an app-style window without browser tabs or an address bar, and use the SHAAFICI logo. Microsoft Edge supplies the Windows web-app runtime; it does not open a normal browser window. The installer also attempts to pin the Start menu shortcut to the taskbar. If Windows does not allow automatic pinning, right-click **SHAAFICI Inventory** in the Start menu and choose **Pin to taskbar**. To remove the shortcuts, delete **SHAAFICI Inventory.lnk** from the Desktop and Start menu.
 
 ### Online version
 
-After opening the published site in Microsoft Edge or Google Chrome, use the browser menu and choose **Install SHAAFICI Order Desk** (or **Apps → Install this site as an app**). This creates an app entry in Windows without requiring the project folder.
+After opening the published site in Microsoft Edge or Google Chrome, use the browser menu and choose **Install SHAAFICI Inventory** (or **Apps → Install this site as an app**). This creates an app entry in Windows without requiring the project folder.

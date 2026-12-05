@@ -4306,6 +4306,7 @@
           deliveredTo: order.deliveredTo || "",
           deliveredToPhone: order.deliveredToPhone || "",
           deliveryNote: typeof order.deliveryNote === "string" ? order.deliveryNote : "",
+          driverNoteReceivedAt: Number(order.driverNoteReceivedAt) || 0,
           deliveredAt: Number(order.deliveredAt) || 0,
           takenAt: Number(order.takenAt) || 0,
           deletedAt: Number(order.deletedAt) || 0,
@@ -7637,7 +7638,7 @@
       <td><span class="order-number">${escapeAttribute(order.id)}</span>${order.priority ? '<span class="order-priority-badge">PRIORITY</span>' : ""}</td>
       <td class="customer-cell">${escapeAttribute(order.customer)}${overdue ? '<small class="overdue-label">OVERDUE</small>' : ""}</td>
       <td>${escapeAttribute(order.transferId || "—")}</td>
-      <td>${formatDate(orderDateDisplayValue(order))}</td>
+      <td>${formatOrderDate(order.date, order.createdAt)}</td>
       <td><button class="status-pill status-${statusClass(status)}" type="button" aria-label="Change status for ${escapeAttribute(order.id)}" title="Click to change status">${escapeAttribute(status)}</button>${approvalNotice ? `<small class="approval-state">${escapeAttribute(approvalNotice)}</small>` : ""}${deliveryRecipientNotice}</td>
       <td class="row-actions"><button class="icon-button" type="button" aria-label="Open order ${escapeAttribute(order.id)}" title="Open order">↗</button><button class="order-action-button" type="button" data-action="history" aria-label="View history for ${escapeAttribute(order.id)}">History</button><button class="order-action-button order-delete-button" type="button" data-action="delete" aria-label="Delete order ${escapeAttribute(order.id)}">Delete</button></td>`;
     row.addEventListener("click", (event) => {
@@ -7666,9 +7667,9 @@
       <td><span class="order-number">${escapeAttribute(order.id)}</span></td>
       <td class="customer-cell">${escapeAttribute(order.customer)}</td>
       <td>${escapeAttribute(order.driver || "—")}</td>
-      <td>${formatDate(orderDateDisplayValue(order))}</td>
+      <td>${formatOrderDate(order.date, order.createdAt)}</td>
       <td class="driver-note-content">${escapeAttribute(String(order.deliveryNote || "").trim())}</td>
-      <td class="row-actions"><button class="icon-button" type="button" aria-label="Open order ${escapeAttribute(order.id)}" title="Open order">↗</button></td>`;
+      <td class="row-actions"><button class="order-action-button" type="button" data-action="receive-driver-note" aria-label="Mark driver note for ${escapeAttribute(order.id)} as received">Received</button><button class="icon-button" type="button" aria-label="Open order ${escapeAttribute(order.id)}" title="Open order">↗</button></td>`;
     row.addEventListener("click", (event) => {
       if (event.target.closest("button, a, input, select, textarea")) return;
       editOrder(order.id);
@@ -7680,7 +7681,24 @@
       }
     });
     $(".icon-button", row).addEventListener("click", () => editOrder(order.id));
+    $('[data-action="receive-driver-note"]', row).addEventListener("click", () => receiveDriverNote(order.id));
     return row;
+  }
+
+  async function receiveDriverNote(id) {
+    const index = orders.findIndex((order) => order.id === id && !order.deletedAt);
+    if (index < 0 || orders[index].driverNoteReceivedAt) return;
+    const previousOrders = orders;
+    const updatedOrder = { ...orders[index], driverNoteReceivedAt: Date.now() };
+    orders = [...orders];
+    orders[index] = updatedOrder;
+    if (!await persistOrders(updatedOrder)) {
+      orders = previousOrders;
+      renderAllOrders();
+      return;
+    }
+    renderAllOrders();
+    showToast(`Driver note for ${id} marked received.`);
   }
 
   function orderSortValue(order, key) {
@@ -8078,12 +8096,22 @@
         && (!driver || String(order.driver || "").toLocaleLowerCase().includes(driver))
         && [
           order.id, order.customer, order.transferId, order.category, order.branch, order.driver,
+          orderDateKey(order), formatOrderDate(order.date, order.createdAt),
           ...(canReviewDeliveryDetails ? [order.deliveredTo, order.deliveredToPhone, order.deliveryNote] : []),
           ...(order.items || []).map((item) => item.product)
         ].map((value) => String(value || "")).join(" ").toLocaleLowerCase().includes(query);
     });
+    const driverNotesDate = $("#driver-notes-date-filter").value;
+    const driverNotesQuery = $("#driver-notes-search").value.trim().toLocaleLowerCase();
+    const driverNotesSearchActive = Boolean(driverNotesQuery || driverNotesDate || query || from || to);
     const driverNoteOrders = canReviewDeliveryDetails
-      ? filtered.filter((order) => String(order.deliveryNote || "").trim())
+      ? filtered.filter((order) => String(order.deliveryNote || "").trim()
+        && (!order.driverNoteReceivedAt || driverNotesSearchActive)
+        && (!driverNotesDate || orderDateKey(order) === driverNotesDate)
+        && (!driverNotesQuery || [
+          order.id, order.customer, order.driver, orderDateKey(order),
+          formatOrderDate(order.date, order.createdAt), order.deliveryNote
+        ].map((value) => String(value || "")).join(" ").toLocaleLowerCase().includes(driverNotesQuery)))
       : [];
     const driverNotesTarget = $("#driver-notes-orders");
     driverNotesTarget.replaceChildren(...sortOrders(driverNoteOrders).map(driverNoteOrderRow));
@@ -9326,6 +9354,9 @@
     const index = orders.findIndex((entry) => entry.id === order.id && !entry.deletedAt);
     const previousOrders = orders;
     const previousOrder = index >= 0 ? orders[index] : null;
+    order.driverNoteReceivedAt = previousOrder?.deliveryNote === order.deliveryNote
+      ? previousOrder.driverNoteReceivedAt
+      : 0;
     if (previousOrder?.deliveryConfirmationStatus === "pending") {
       showToast("This transfer has a delivery awaiting approval. Decide the request before editing it.");
       return;
@@ -10055,6 +10086,13 @@
   ["order-search", "order-branch-filter", "order-driver-filter"]
     .forEach((id) => $(`#${id}`).addEventListener("input", renderAllOrders));
   $("#status-filter").addEventListener("change", renderAllOrders);
+  $("#driver-notes-search").addEventListener("input", renderAllOrders);
+  $("#driver-notes-date-filter").addEventListener("input", renderAllOrders);
+  $("#driver-notes-date-filter").addEventListener("change", renderAllOrders);
+  $("#clear-driver-notes-date-filter").addEventListener("click", () => {
+    $("#driver-notes-date-filter").value = "";
+    renderAllOrders();
+  });
   ["order-date-from-filter", "order-date-to-filter"].forEach((id) => {
     const input = $(`#${id}`);
     input.addEventListener("input", renderAllOrders);

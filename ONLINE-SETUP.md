@@ -101,6 +101,8 @@ The Overview and All orders pages use **Pending**, **In progress**, **Delivered*
 
 For products whose name contains **Staircase**, the order quantity calculator converts 96 pieces to 1 FLK, then 2 pieces to 1 CRT, with the remaining piece count shown as FIRI. For example, 101 becomes **1 FLK, 2 CRT, 1 FIRI**.
 
+The **Gypsum Caag** area converter automatically adds its Panels, Angle, Main Tee, Bir 120, and Bir 60 quantity rows to the order as soon as an area is entered. Changing the area updates those generated rows instead of adding duplicates.
+
 Overview count cards are clickable: order cards open the matching order list (including overdue orders), while **Total items**, **Low stock**, **Ended products**, and **Critical condition** open the matching catalog products.
 
 Product Catalog separates stock conditions. **Low stock** includes non-ended products with a numeric **UOM/N** value from 1 through 20, inclusive. **Ended products** have an **R/QUANTITY** value of 0 or an **STS** value of **END**; they are excluded from Low stock. **Critical condition** includes products with a negative **R/QUANTITY** value. The low-stock range is fixed at 1–20; it is not user-configurable.

@@ -3029,6 +3029,25 @@
     refreshPreview();
   }
 
+  async function fetchPagedOrderRows(columns, { locationId = "", includeUnassigned = false } = {}) {
+    const pageSize = 500;
+    const rows = [];
+    for (let offset = 0; ; offset += pageSize) {
+      let query = supabaseClient.from("orders").select(columns);
+      if (includeUnassigned) {
+        query = query.or(`location_id.eq.${locationId},location_id.is.null`);
+      } else if (locationId) {
+        query = query.eq("location_id", locationId);
+      }
+      const { data, error } = await query
+        .order("id", { ascending: true })
+        .range(offset, offset + pageSize - 1);
+      if (error) return { data: null, error };
+      rows.push(...(data || []));
+      if ((data || []).length < pageSize) return { data: rows, error: null };
+    }
+  }
+
   async function loadCloudData(importLocalData, { render = true, saveSnapshot = true } = {}) {
     const isOwner = cloudRole === "owner";
     let localOrdersForImport = importLocalData ? loadOrders() : [];
@@ -3081,10 +3100,10 @@
     const ownerDriverOrderSummariesPromise = isOwner
       ? loadOwnerDriverOrderSummaries()
       : Promise.resolve(null);
-    let orderQuery = supabaseClient.from("orders").select("id,data,location_id").order("id");
-    orderQuery = isOwner
-      ? orderQuery.or(`location_id.eq.${activeLocationId},location_id.is.null`)
-      : orderQuery.eq("location_id", activeLocationId);
+    const orderQuery = fetchPagedOrderRows("id,data,location_id", {
+      locationId: activeLocationId,
+      includeUnassigned: isOwner
+    });
     const driverQuery = supabaseClient.from("drivers")
       .select("driver_key,name,phone,location_id")
       .order("name");
@@ -3093,7 +3112,7 @@
       .eq("location_id", activeLocationId)
       .order("id");
     const onlineOrderIdsQuery = importLocalData && isOwner
-      ? supabaseClient.from("orders").select("id")
+      ? fetchPagedOrderRows("id")
       : Promise.resolve({ data: null, error: null });
     const [orderResult, driverResult, catalogResult, returnResult, onlineOrderIdsResult, ownerOrderSummaries] = await Promise.all([
       orderQuery,
@@ -6529,6 +6548,7 @@
     if (!preserveQuantities) calculateOrderedQuantity(row);
     updateItemIndexes();
     updateItems();
+    return row;
   }
 
   function renderCatalogMatchField(row, choices = [], selectedProduct = "") {
@@ -6976,14 +6996,63 @@
     return [];
   }
 
-  function updateConverter() {
+  function syncAutoGypsumConversionToOrder(items) {
+    const generatedRows = new Map($$("#items-body tr")
+      .filter((row) => row.dataset.autoConverter === "gypsum-caag")
+      .map((row) => [row.dataset.autoConverterProduct, row]));
+    const emptyRows = $$("#items-body tr").filter((row) =>
+      !row.dataset.autoConverter
+      && !$(".product-input", row).value.trim()
+      && !$$(".quantity-input", row).some((input) => input.value)
+    );
+    let addedCount = 0;
+
+    items.forEach((item) => {
+      let row = generatedRows.get(item.product);
+      if (!row) {
+        row = emptyRows.shift() || null;
+        if (row) {
+          $(".product-input", row).value = item.product;
+          renderCatalogMatchField(row, item.catalogChoices, item.product);
+          renderQtyItemField(row, item.qtyItem);
+          renderQuantityFields(row, item);
+        } else {
+          row = createItemRow(item);
+        }
+        row.dataset.autoConverter = "gypsum-caag";
+        row.dataset.autoConverterProduct = item.product;
+        addedCount += 1;
+      } else {
+        $(".product-input", row).value = item.product;
+        renderCatalogMatchField(row, item.catalogChoices, item.product);
+        renderQtyItemField(row, item.qtyItem);
+        renderQuantityFields(row, item);
+      }
+      delete row.dataset.autoCalculated;
+      delete row.dataset.autoCalculatedValues;
+      const calculationMessage = $(".qty-calculation-message", row);
+      calculationMessage.hidden = true;
+      calculationMessage.textContent = "";
+    });
+
+    updateItemIndexes();
+    updateItems();
+    if (addedCount) {
+      showToast("Gypsum Caag conversion results were added automatically to the order.");
+    }
+  }
+
+  function updateConverter({ autoAddGypsum = false } = {}) {
+    const mode = $("#converter-mode").value;
     const results = $("#converter-results");
     const items = converterItems();
+    $("#add-conversion").hidden = mode === "gypsum-caag";
     $("#add-conversion").disabled = items.length === 0;
     if (!items.length) {
       results.innerHTML = '<div class="converter-empty">Enter an area to see the converted quantities.</div>';
       return;
     }
+    if (autoAddGypsum && mode === "gypsum-caag") syncAutoGypsumConversionToOrder(items);
     results.innerHTML = items.map((item) => {
       const quantities = item.quantities.map((quantity) =>
         `<span class="converter-quantity"><strong>${quantity.quantity}</strong> ${quantity.unit}</span>`
@@ -7001,6 +7070,7 @@
   }
 
   function addConversionToOrder() {
+    if ($("#converter-mode").value === "gypsum-caag") return;
     const items = converterItems();
     if (!items.length) return;
     const selectedRow = $(".conversion-insertion-target", itemsBody);
@@ -9806,7 +9876,11 @@
 
   function handleAction(action) {
     if (action === "new-order") openNewOrder();
-    if (action === "all-orders") setView("orders");
+    if (action === "all-orders") {
+      if (!setView("orders")) return;
+      clearAllOrderFilters();
+      renderAllOrders();
+    }
     if (action === "cancel-order" && confirmDiscardUnsavedOrder()) { resetForm(); setView("overview"); }
   }
 
@@ -10136,8 +10210,8 @@
     status.textContent = "Transfer ID changed. Review the order before saving.";
   });
   $("#add-item").addEventListener("click", () => createItemRow());
-  $("#converter-mode").addEventListener("change", updateConverter);
-  $("#converter-area").addEventListener("input", updateConverter);
+  $("#converter-mode").addEventListener("change", () => updateConverter({ autoAddGypsum: true }));
+  $("#converter-area").addEventListener("input", () => updateConverter({ autoAddGypsum: true }));
   $("#add-conversion").addEventListener("click", addConversionToOrder);
   $("#toggle-converter").addEventListener("click", () => {
     converterPinnedOpen = !converterPinnedOpen;

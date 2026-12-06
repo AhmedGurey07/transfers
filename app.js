@@ -3111,23 +3111,23 @@
       .select("id,data,location_id")
       .eq("location_id", activeLocationId)
       .order("id");
-    const onlineOrderIdsQuery = importLocalData && isOwner
-      ? fetchPagedOrderRows("id")
+    const onlineOrdersQuery = importLocalData && isOwner
+      ? fetchPagedOrderRows("id,data,location_id")
       : Promise.resolve({ data: null, error: null });
-    const [orderResult, driverResult, catalogResult, returnResult, onlineOrderIdsResult, ownerOrderSummaries] = await Promise.all([
+    const [orderResult, driverResult, catalogResult, returnResult, onlineOrdersResult, ownerOrderSummaries] = await Promise.all([
       orderQuery,
       driverQuery,
       supabaseClient.from("workspace_catalog").select("data")
         .eq("catalog_key", "default").eq("location_id", activeLocationId).maybeSingle(),
       returnQuery,
-      onlineOrderIdsQuery,
+      onlineOrdersQuery,
       ownerDriverOrderSummariesPromise
     ]);
     ownerDriverOrderSummaries = ownerOrderSummaries;
     if (orderResult.error) throw orderResult.error;
     if (driverResult.error) throw driverResult.error;
     if (catalogResult.error) throw catalogResult.error;
-    if (onlineOrderIdsResult.error) throw onlineOrderIdsResult.error;
+    if (onlineOrdersResult.error) throw onlineOrdersResult.error;
     if (returnResult.error) {
       if (["42P01", "PGRST205"].includes(returnResult.error.code)) {
         returnedTiles = [];
@@ -3176,15 +3176,30 @@
         ...order,
         id: orderNumberIdMap[order.id] || order.id
       }));
-      const onlineOrderIds = new Set(
-        (onlineOrderIdsResult.data || orderResult.data).map((row) => row.id)
-      );
-      const missingOrders = orderNumberMigrationReady
-        ? scopedLocalOrders.filter((order) =>
-          !onlineOrderIds.has(order.id)
-          && (isOwner || order.locationId === activeLocationId)
-        )
-        : [];
+      const onlineImportRows = onlineOrdersResult.data || orderResult.data;
+      const onlineOrderIds = new Set(onlineImportRows.map((row) => row.id));
+      const onlineTransferKeys = new Set(onlineImportRows
+        .map((row) => getOrderTransferKey(
+          row.location_id || row.data?.locationId || DEFAULT_LOCATION_ID,
+          row.data?.transferId
+        ))
+        .filter(Boolean));
+      const seenLocalTransferKeys = new Set();
+      let skippedDuplicateLocalOrders = 0;
+      const missingOrders = [];
+      if (orderNumberMigrationReady) {
+        scopedLocalOrders.forEach((order) => {
+          if (order.deletedAt || onlineOrderIds.has(order.id)
+            || (!isOwner && order.locationId !== activeLocationId)) return;
+          const transferKey = getOrderTransferKey(order.locationId, order.transferId);
+          if (transferKey && (onlineTransferKeys.has(transferKey) || seenLocalTransferKeys.has(transferKey))) {
+            skippedDuplicateLocalOrders += 1;
+            return;
+          }
+          if (transferKey) seenLocalTransferKeys.add(transferKey);
+          missingOrders.push(order);
+        });
+      }
       if (!orderNumberMigrationReady && scopedLocalOrders.length) {
         showToast("Local orders were kept on this device and not imported. Apply the order-number migration in Supabase, then sign in again.");
       }
@@ -3201,7 +3216,9 @@
         if (error) throw error;
         orderData.push(...numberedOrders.filter((order) => order.locationId === activeLocationId));
         unassignedOrders.push(...numberedOrders.filter((order) => !order.locationId));
-        showToast(`${numberedOrders.length} existing ${numberedOrders.length === 1 ? "order was" : "orders were"} imported online.`);
+        showToast(`${numberedOrders.length} existing ${numberedOrders.length === 1 ? "order was" : "orders were"} imported online.${skippedDuplicateLocalOrders ? ` Skipped ${skippedDuplicateLocalOrders} local duplicate${skippedDuplicateLocalOrders === 1 ? "" : "s"}.` : ""}`);
+      } else if (skippedDuplicateLocalOrders) {
+        showToast(`Skipped ${skippedDuplicateLocalOrders} local duplicate ${skippedDuplicateLocalOrders === 1 ? "order" : "orders"}; matching transfer IDs already exist online.`);
       }
     }
 
@@ -4311,6 +4328,7 @@
   const itemsBody = $("#items-body");
   let needsMoneyDataCleanup = false;
   let orders = [];
+  let duplicateOrderCleanupInProgress = false;
   let drivers = [];
   let driversDirectoryVisible = false;
   let selectedShaaficiDriverPhone = "";
@@ -4444,7 +4462,9 @@
         showToast("Sign in before saving orders online.");
         return false;
       }
-      const savedOrders = changedOrder ? [changedOrder] : orders;
+      const savedOrders = changedOrder
+        ? Array.isArray(changedOrder) ? changedOrder : [changedOrder]
+        : orders;
       const { error } = await supabaseClient.from("orders").upsert(
         savedOrders.map((order) => {
           const locationId = WORKSPACE_LOCATION_NAMES.has(order.locationId)
@@ -6411,6 +6431,29 @@
       && String(order.transferId || "").trim().toLocaleLowerCase() === normalizedTransferId) || null;
   }
 
+  function getOrderTransferKey(locationId, transferId) {
+    const normalizedTransferId = String(transferId || "").trim().toLocaleLowerCase();
+    if (!normalizedTransferId) return "";
+    return `${String(locationId || DEFAULT_LOCATION_ID).trim().toLocaleLowerCase()}\u0000${normalizedTransferId}`;
+  }
+
+  function findDuplicateOrderGroups(orderList = orders) {
+    const groups = new Map();
+    orderList.forEach((order) => {
+      if (order.deletedAt) return;
+      const key = getOrderTransferKey(order.locationId, order.transferId);
+      if (!key) return;
+      if (!groups.has(key)) groups.set(key, []);
+      groups.get(key).push(order);
+    });
+    return [...groups.values()]
+      .filter((group) => group.length > 1)
+      .map((group) => group.sort((left, right) =>
+        (Number(left.createdAt) || 0) - (Number(right.createdAt) || 0)
+        || left.id.localeCompare(right.id, undefined, { numeric: true, sensitivity: "base" })
+      ));
+  }
+
   function clearPdfImportStatus() {
     const status = $("#pdf-import-status");
     status.hidden = true;
@@ -8369,6 +8412,14 @@
     const status = $("#status-filter").value;
     const branch = $("#order-branch-filter").value.trim().toLocaleLowerCase();
     const driver = $("#order-driver-filter").value.trim().toLocaleLowerCase();
+    const duplicateGroups = cloudRole === "owner" ? findDuplicateOrderGroups() : [];
+    const duplicateOrderCount = duplicateGroups.reduce((count, group) => count + group.length - 1, 0);
+    const removeDuplicatesButton = $("#remove-duplicate-orders");
+    removeDuplicatesButton.hidden = cloudRole !== "owner";
+    removeDuplicatesButton.disabled = offlineReadOnly || duplicateOrderCleanupInProgress || duplicateOrderCount === 0;
+    removeDuplicatesButton.textContent = duplicateOrderCount
+      ? `Remove duplicates (${duplicateOrderCount})`
+      : "Remove duplicates";
     const canReviewDeliveryDetails = ["owner", "admin"].includes(cloudRole);
     if (!canReviewDeliveryDetails) driverNotesPanelOpen = false;
     const driverNotesToggle = $("#toggle-driver-notes");
@@ -9871,7 +9922,89 @@
     renderOverview();
     renderAllOrders();
     renderHistory();
-    showToast(`${order.id} deleted. Its history was also deleted.`);
+    showToast(`${order.id} deleted. Its history was retained.`);
+  }
+
+  async function removeDuplicateOrders() {
+    if (cloudRole !== "owner" || offlineReadOnly || duplicateOrderCleanupInProgress) return;
+    const groups = findDuplicateOrderGroups();
+    const duplicateOrders = groups.flatMap((group) => group.slice(1));
+    if (!duplicateOrders.length) {
+      showToast("No duplicate transfer IDs were found in this branch.");
+      return;
+    }
+
+    const branchName = WORKSPACE_LOCATION_NAMES.get(activeLocationId) || activeLocationId;
+    if (!window.confirm(
+      `Remove ${duplicateOrders.length} duplicate order${duplicateOrders.length === 1 ? "" : "s"} in ${branchName}? The oldest saved order for each transfer ID will be kept. Catalog changes from the duplicate copies will be reversed, and their activity history will be retained.`
+    )) return;
+
+    duplicateOrderCleanupInProgress = true;
+    renderAllOrders();
+    const previousOrders = orders;
+    const previousCatalog = productCatalog.map((item) => ({
+      ...item,
+      quantities: [...(item.quantities || [])],
+      qtyItems: [...(item.qtyItems || [])],
+      taken: [...(item.taken || [])],
+      rQuantities: [...(item.rQuantities || [])],
+      uomNs: [...(item.uomNs || [])],
+      statuses: [...(item.statuses || [])]
+    }));
+    const catalogChanges = [];
+    let completed = false;
+    const restoreState = async () => {
+      orders = previousOrders;
+      productCatalog = previousCatalog;
+      indexProductCatalog();
+      if (catalogChanges.length && cloudDeployment) {
+        try {
+          await saveCatalogToCloud(currentCatalogData());
+        } catch (error) {
+          console.error("Could not restore catalog quantities after duplicate cleanup failed.", error);
+        }
+      }
+    };
+
+    try {
+      duplicateOrders.forEach((order) => {
+        if (order.catalogTakenApplied) catalogChanges.push(...applyOrderCatalogDelta(order, -1));
+      });
+      if (catalogChanges.length && cloudDeployment) {
+        await saveCatalogToCloud(currentCatalogData());
+      }
+
+      const deletedAt = Date.now();
+      const deletedOrders = duplicateOrders.map((order) => {
+        const deletedOrder = { ...order, deletedAt, history: [...(order.history || [])] };
+        recordOrderHistory(deletedOrder, "Order deleted", "Duplicate order copy removed; catalog changes restored; activity history retained.");
+        return deletedOrder;
+      });
+      const deletedById = new Map(deletedOrders.map((order) => [order.id, order]));
+      orders = orders.map((order) => deletedById.get(order.id) || order);
+      if (!await persistOrders(deletedOrders)) {
+        await restoreState();
+        return;
+      }
+      completed = true;
+    } catch (error) {
+      await restoreState();
+      console.error("Could not remove duplicate orders.", error);
+      showToast(error.message || "Could not remove duplicate orders.");
+    } finally {
+      duplicateOrderCleanupInProgress = false;
+      if (completed && catalogChanges.length) {
+        renderProductCatalogOptions();
+        refreshPreview();
+      }
+      renderOverview();
+      renderAllOrders();
+      renderHistory();
+    }
+
+    if (completed) {
+      showToast(`${duplicateOrders.length} duplicate order${duplicateOrders.length === 1 ? " was" : "s were"} removed. One order per transfer ID was kept.`);
+    }
   }
 
   function handleAction(action) {
@@ -10445,6 +10578,7 @@
     clearOrderDateFilters();
     renderAllOrders();
   });
+  $("#remove-duplicate-orders").addEventListener("click", removeDuplicateOrders);
   $("#catalog-search").addEventListener("input", scheduleCatalogSearchRender);
   $("#catalog-page-first").addEventListener("click", () => {
     catalogPage = 1;

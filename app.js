@@ -216,12 +216,14 @@
   let preferredOfflineUserId = "";
   let currentPreparedBy = "Eng Ahmed Gurey";
   let workspaceUsers = [];
-  const selectedSmsUserIds = new Set();
+  let workspaceMessages = [];
+  const selectedMessageRecipientIds = new Set();
   let createdByUsers = [];
   let createdByUsersLocationId = "";
   let cloudChannel = null;
   let cloudActivationPromise = null;
   let cloudRefreshTimer = null;
+  let messageRefreshTimer = null;
   let invitationSetupPending = new URLSearchParams(location.hash.slice(1)).get("type") === "invite"
     || new URLSearchParams(location.search).get("type") === "invite";
   let invitedSignupUser = null;
@@ -2738,45 +2740,65 @@
     updateOfflineAccessButton();
   }
 
+  function applyOfflineSnapshot(snapshot, reconnecting = false) {
+    cloudUser = snapshot.user;
+    cloudRole = snapshot.role;
+    ownerDriverOrderSummaries = null;
+    cloudDriverKey = snapshot.driverKey || "";
+    cloudLocationId = snapshot.locationId;
+    activeLocationId = snapshot.locationId;
+    preferredOfflineUserId = snapshot.user.id;
+    orders = loadOrders(snapshot.orders);
+    drivers = loadDrivers(snapshot.drivers);
+    unassignedOrders = Array.isArray(snapshot.unassignedOrders) ? snapshot.unassignedOrders : [];
+    returnedTiles = Array.isArray(snapshot.returnedTiles) ? snapshot.returnedTiles : [];
+    returnedTilesSetupError = snapshot.returnedTilesSetupError || "";
+    catalogApprovals = Array.isArray(snapshot.catalogApprovals) ? snapshot.catalogApprovals : [];
+    workspaceUsers = Array.isArray(snapshot.workspaceUsers) ? snapshot.workspaceUsers : [];
+    workspaceMessages = [];
+    renderWorkspaceMessages();
+    if (snapshot.catalog) applySyncedSourceData(snapshot.catalog);
+    if (cloudRole === "driver") {
+      selectedShaaficiDriverPhone = drivers.find((driver) =>
+        driver.phone.replace(/\D/g, "") === cloudDriverKey.replace(/\D/g, "")
+      )?.phone || drivers[0]?.phone || "";
+      selectedShaaficiOrderIndex = 0;
+    }
+
+    offlineReadOnly = true;
+    $("#auth-gate").hidden = true;
+    $("#app-shell").hidden = false;
+    renderLoadedApp();
+    $("#app-shell").classList.add("offline-read-only");
+    $("#offline-read-only-banner").hidden = false;
+    $("#offline-reload").hidden = reconnecting || navigator.onLine;
+    $("#storage-description").textContent = reconnecting
+      ? `Refreshing the online workspace for ${snapshot.user.email || "workspace member"}.`
+      : `Offline read-only copy for ${snapshot.user.email || "workspace member"}.`;
+    const bannerText = $("#offline-read-only-banner span");
+    const bannerTitle = document.createElement("strong");
+    bannerTitle.textContent = reconnecting ? "SYNCING · READ ONLY" : "OFFLINE · READ ONLY";
+    bannerText.replaceChildren(
+      bannerTitle,
+      document.createTextNode(reconnecting
+        ? " Cached data is shown while the current workspace loads."
+        : " Viewing the last saved workspace copy on this device.")
+    );
+    setSyncStatus(reconnecting
+      ? "Refreshing your online workspace…"
+      : `Offline · read-only copy saved ${new Intl.DateTimeFormat("en", {
+        dateStyle: "medium",
+        timeStyle: "short"
+      }).format(snapshot.savedAt)}.`, !reconnecting);
+    updateOfflineAccessButton();
+  }
+
   async function openOfflineWorkspace() {
     const button = $("#offline-open");
     button.disabled = true;
     try {
       const snapshot = await loadOfflineSnapshot();
-      cloudUser = snapshot.user;
-      cloudRole = snapshot.role;
-      ownerDriverOrderSummaries = null;
-      cloudDriverKey = snapshot.driverKey || "";
-      cloudLocationId = snapshot.locationId;
-      activeLocationId = snapshot.locationId;
-      preferredOfflineUserId = snapshot.user.id;
-      orders = loadOrders(snapshot.orders);
-      drivers = loadDrivers(snapshot.drivers);
-      unassignedOrders = Array.isArray(snapshot.unassignedOrders) ? snapshot.unassignedOrders : [];
-      returnedTiles = Array.isArray(snapshot.returnedTiles) ? snapshot.returnedTiles : [];
-      returnedTilesSetupError = snapshot.returnedTilesSetupError || "";
-      catalogApprovals = Array.isArray(snapshot.catalogApprovals) ? snapshot.catalogApprovals : [];
-      workspaceUsers = Array.isArray(snapshot.workspaceUsers) ? snapshot.workspaceUsers : [];
-      if (snapshot.catalog) applySyncedSourceData(snapshot.catalog);
-      if (cloudRole === "driver") {
-        selectedShaaficiDriverPhone = drivers.find((driver) =>
-          driver.phone.replace(/\D/g, "") === cloudDriverKey.replace(/\D/g, "")
-        )?.phone || drivers[0]?.phone || "";
-        selectedShaaficiOrderIndex = 0;
-      }
-
-      offlineReadOnly = true;
-      $("#auth-gate").hidden = true;
-      $("#app-shell").hidden = false;
-      renderLoadedApp();
-      $("#app-shell").classList.add("offline-read-only");
-      $("#offline-read-only-banner").hidden = false;
-      $("#offline-reload").hidden = !navigator.onLine;
-      $("#storage-description").textContent = `Offline read-only copy for ${snapshot.user.email || "workspace member"}.`;
-      setSyncStatus(`Offline · read-only copy saved ${new Intl.DateTimeFormat("en", {
-        dateStyle: "medium",
-        timeStyle: "short"
-      }).format(snapshot.savedAt)}.`, true);
+      applyOfflineSnapshot(snapshot);
     } catch (error) {
       console.error("Could not open the offline workspace.", error);
       setAuthStatus(error.message || "Could not open the cached workspace.", true);
@@ -3505,96 +3527,6 @@
       body.append(row);
     });
     labelTableRows(body);
-    updateSmsRecipientControls();
-  }
-
-  function isValidSmsPhone(phone) {
-    return /^\+[1-9]\d{7,14}$/.test(String(phone || "").trim());
-  }
-
-  function getSmsRecipients() {
-    const activeUsers = workspaceUsers.filter((user) => user.active);
-    return $("#user-sms-audience").value === "all"
-      ? activeUsers
-      : activeUsers.filter((user) => selectedSmsUserIds.has(user.id));
-  }
-
-  function updateSmsRecipientControls() {
-    const allUsers = workspaceUsers.filter((user) => user.active && isValidSmsPhone(user.phone));
-    const selectAll = $("#select-all-sms-users");
-    const selectedUsers = workspaceUsers.filter((user) =>
-      user.active && isValidSmsPhone(user.phone) && selectedSmsUserIds.has(user.id)
-    );
-    selectAll.disabled = $("#user-sms-audience").value !== "selected" || allUsers.length === 0;
-    selectAll.checked = allUsers.length > 0 && selectedUsers.length === allUsers.length;
-    selectAll.indeterminate = selectedUsers.length > 0 && selectedUsers.length < allUsers.length;
-    $("#send-user-sms").disabled = offlineReadOnly || workspaceUsers.length === 0;
-  }
-
-  async function sendWorkspaceSms() {
-    const message = $("#user-sms-message").value.trim();
-    const recipients = getSmsRecipients();
-    const status = $("#user-sms-status");
-    status.classList.remove("error");
-    if (!message) {
-      status.textContent = "Enter a message first.";
-      status.classList.add("error");
-      return;
-    }
-    if (!recipients.length) {
-      status.textContent = "Choose at least one active user with a saved mobile number.";
-      status.classList.add("error");
-      return;
-    }
-    const missingPhoneCount = recipients.filter((user) => !isValidSmsPhone(user.phone)).length;
-    if (missingPhoneCount) {
-      status.textContent = `${missingPhoneCount} selected active user${missingPhoneCount === 1 ? " has" : "s have"} no mobile number. Add one before sending.`;
-      status.classList.add("error");
-      return;
-    }
-    if (!window.confirm(`Send this SMS to ${recipients.length} active user${recipients.length === 1 ? "" : "s"}? Your SMS provider may charge for each message.`)) return;
-
-    const button = $("#send-user-sms");
-    button.disabled = true;
-    status.textContent = `Sending to ${recipients.length} user${recipients.length === 1 ? "" : "s"}…`;
-    try {
-      const { data, error } = await supabaseClient.functions.invoke("send-user-sms", {
-        body: {
-          audience: $("#user-sms-audience").value,
-          userIds: recipients.map((user) => user.id),
-          message
-        }
-      });
-      if (error) {
-        let detail = error.message || "Could not send SMS.";
-        if (error.context instanceof Response) {
-          try {
-            const responseData = await error.context.clone().json();
-            if (typeof responseData.error === "string") detail = responseData.error;
-          } catch (parseError) {
-            console.error("Could not read SMS error response.", parseError);
-          }
-        }
-        throw new Error(detail);
-      }
-      if (data?.error) throw new Error(data.error);
-      if (data?.failedCount) {
-        const failedNames = Array.isArray(data.failures)
-          ? data.failures.slice(0, 3).map((failure) => failure.name).join(", ")
-          : "";
-        status.textContent = `Sent to ${data.sentCount}; failed for ${data.failedCount}${failedNames ? ` (${failedNames}${data.failedCount > 3 ? ", …" : ""})` : ""}. Check provider logs before retrying.`;
-        status.classList.add("error");
-      } else {
-        status.textContent = `SMS sent to ${data.sentCount} user${data.sentCount === 1 ? "" : "s"}.`;
-        $("#user-sms-message").value = "";
-      }
-    } catch (error) {
-      console.error("Could not send workspace SMS.", error);
-      status.textContent = error.message || "Could not send SMS.";
-      status.classList.add("error");
-    } finally {
-      updateSmsRecipientControls();
-    }
   }
 
   async function assignUnassignedOrder(order, select, button) {
@@ -3667,7 +3599,6 @@
     $("#save-managed-user").textContent = "Create user";
     $("#cancel-user-edit").hidden = true;
     $("#managed-user-email").readOnly = false;
-    $("#managed-user-phone").value = "";
     $("#managed-user-role").value = "staff";
     $("#managed-user-role-field").hidden = cloudRole !== "owner";
     $("#managed-user-role").querySelector('option[value="owner"]').hidden = true;
@@ -3687,25 +3618,24 @@
     $("#users-empty").hidden = workspaceUsers.length > 0;
     workspaceUsers.forEach((user) => {
       const row = document.createElement("tr");
-      const selectCell = document.createElement("td");
-      const selectUser = document.createElement("input");
-      selectUser.type = "checkbox";
-      selectUser.checked = selectedSmsUserIds.has(user.id);
-      selectUser.disabled = $("#user-sms-audience").value !== "selected"
+      const recipientCell = document.createElement("td");
+      const recipientCheckbox = document.createElement("input");
+      recipientCheckbox.type = "checkbox";
+      recipientCheckbox.checked = user.active && selectedMessageRecipientIds.has(user.id);
+      recipientCheckbox.disabled = offlineReadOnly
         || !user.active
-        || !isValidSmsPhone(user.phone);
-      selectUser.setAttribute("aria-label", `Select ${user.name || user.email} for SMS`);
-      selectUser.addEventListener("change", () => {
-        if (selectUser.checked) selectedSmsUserIds.add(user.id);
-        else selectedSmsUserIds.delete(user.id);
-        updateSmsRecipientControls();
+        || $("#workspace-message-audience").value !== "selected";
+      recipientCheckbox.setAttribute("aria-label", `Select ${user.name || user.email} for a message`);
+      recipientCheckbox.addEventListener("change", () => {
+        if (recipientCheckbox.checked) selectedMessageRecipientIds.add(user.id);
+        else selectedMessageRecipientIds.delete(user.id);
+        updateMessageRecipientControls();
       });
-      selectCell.append(selectUser);
-      row.append(selectCell);
+      recipientCell.append(recipientCheckbox);
+      row.append(recipientCell);
       const values = [
         user.name || "—",
         user.email || "—",
-        user.phone || "—",
         user.role.charAt(0).toUpperCase() + user.role.slice(1),
         user.role === "owner"
           ? "All locations"
@@ -3742,6 +3672,79 @@
       body.append(row);
     });
     labelTableRows(body);
+    updateMessageRecipientControls();
+  }
+
+  function updateMessageRecipientControls() {
+    const activeUsers = workspaceUsers.filter((user) => user.active);
+    const selectedUsers = activeUsers.filter((user) => selectedMessageRecipientIds.has(user.id));
+    const isSelectedAudience = $("#workspace-message-audience").value === "selected";
+    const selectAll = $("#select-all-message-users");
+    selectAll.disabled = offlineReadOnly || !isSelectedAudience || !activeUsers.length;
+    selectAll.checked = activeUsers.length > 0 && selectedUsers.length === activeUsers.length;
+    selectAll.indeterminate = selectedUsers.length > 0 && selectedUsers.length < activeUsers.length;
+    const recipientCount = isSelectedAudience ? selectedUsers.length : activeUsers.length;
+    $("#send-workspace-message").disabled = offlineReadOnly
+      || cloudRole !== "owner"
+      || recipientCount === 0;
+  }
+
+  async function sendWorkspaceMessage() {
+    const message = $("#workspace-message-body").value.trim();
+    const audience = $("#workspace-message-audience").value;
+    const recipients = workspaceUsers.filter((user) =>
+      user.active && (audience === "all" || selectedMessageRecipientIds.has(user.id))
+    );
+    const status = $("#workspace-message-send-status");
+    status.classList.remove("error");
+    if (offlineReadOnly || cloudRole !== "owner") {
+      status.textContent = offlineReadOnly
+        ? "Reconnect to send a message."
+        : "Only the workspace owner can send messages.";
+      status.classList.add("error");
+      return;
+    }
+    if (!message) {
+      status.textContent = "Enter a message first.";
+      status.classList.add("error");
+      return;
+    }
+    if (!recipients.length) {
+      status.textContent = "Choose at least one active user.";
+      status.classList.add("error");
+      return;
+    }
+    if (!window.confirm(`Send this message to ${recipients.length} active user${recipients.length === 1 ? "" : "s"}?`)) return;
+
+    const button = $("#send-workspace-message");
+    button.disabled = true;
+    status.textContent = `Sending to ${recipients.length} user${recipients.length === 1 ? "" : "s"}…`;
+    try {
+      const { data, error } = await supabaseClient.rpc("send_workspace_message", {
+        p_recipient_ids: recipients.map((user) => user.id),
+        p_body: message
+      });
+      if (error) {
+        if (["42883", "PGRST202"].includes(error.code)) {
+          throw new Error("In-app messaging is not enabled yet. Apply supabase/migrations/20261206_workspace_messages.sql in Supabase.");
+        }
+        throw error;
+      }
+      if (Number(data) !== recipients.length) {
+        throw new Error("Supabase returned an unexpected message recipient count.");
+      }
+      status.textContent = `Message sent to ${data} user${data === 1 ? "" : "s"}.`;
+      $("#workspace-message-body").value = "";
+      selectedMessageRecipientIds.clear();
+      renderWorkspaceUsers();
+      void loadWorkspaceMessages();
+    } catch (error) {
+      console.error("Could not send workspace message.", error);
+      status.textContent = error.message || "Could not send the message.";
+      status.classList.add("error");
+    } finally {
+      updateMessageRecipientControls();
+    }
   }
 
   async function loadWorkspaceUsers() {
@@ -3759,6 +3762,10 @@
     try {
       const result = await invokeUserManagement({ action: "list" });
       workspaceUsers = result.users;
+      const activeUserIds = new Set(workspaceUsers.filter((user) => user.active).map((user) => user.id));
+      selectedMessageRecipientIds.forEach((userId) => {
+        if (!activeUserIds.has(userId)) selectedMessageRecipientIds.delete(userId);
+      });
       renderWorkspaceUsers();
       resetManagedUserForm();
       await saveOfflineSnapshot();
@@ -3854,7 +3861,6 @@
     $("#managed-user-id").value = user.id;
     $("#managed-user-name").value = user.name;
     $("#managed-user-email").value = user.email;
-    $("#managed-user-phone").value = user.phone || "";
     $("#managed-user-role").value = user.role;
     $("#managed-user-role-field").hidden = cloudRole !== "owner";
     $("#managed-user-role").querySelector('option[value="owner"]').hidden = user.role !== "owner";
@@ -3916,7 +3922,6 @@
     const payload = {
       name: $("#managed-user-name").value.trim(),
       email: $("#managed-user-email").value.trim(),
-      phone: $("#managed-user-phone").value.trim(),
       role,
       driverKey,
       locationId
@@ -4078,6 +4083,13 @@
     }, 250);
   }
 
+  function scheduleWorkspaceMessageRefresh() {
+    clearTimeout(messageRefreshTimer);
+    messageRefreshTimer = window.setTimeout(() => {
+      void loadWorkspaceMessages();
+    }, 250);
+  }
+
   function subscribeToCloudChanges() {
     if (cloudChannel) supabaseClient.removeChannel(cloudChannel);
     let channel = supabaseClient.channel("order-desk-shared-data")
@@ -4086,6 +4098,14 @@
       .on("postgres_changes", { event: "*", schema: "public", table: "workspace_catalog" }, scheduleCloudRefresh);
     if (!returnedTilesSetupError) {
       channel = channel.on("postgres_changes", { event: "*", schema: "public", table: "returned_tile_records" }, scheduleCloudRefresh);
+    }
+    if (cloudUser?.id) {
+      channel = channel.on("postgres_changes", {
+        event: "INSERT",
+        schema: "public",
+        table: "workspace_messages",
+        filter: `recipient_id=eq.${cloudUser.id}`
+      }, scheduleWorkspaceMessageRefresh);
     }
     cloudChannel = channel.subscribe((status, error) => {
         if (status === "CHANNEL_ERROR" || status === "TIMED_OUT") {
@@ -4099,19 +4119,33 @@
   async function activateCloudSession(user) {
     if (cloudActivationPromise) return cloudActivationPromise;
     const activation = (async () => {
-      offlineReadOnly = false;
       preferredOfflineUserId = user.id;
-      $("#app-shell").classList.remove("offline-read-only");
-      $("#offline-read-only-banner").hidden = true;
+      let cachedPreviewShown = false;
+      if (readOfflineCacheInfo()?.userId === user.id) {
+        try {
+          const snapshot = await loadOfflineSnapshot();
+          if (snapshot.user.id === user.id) {
+            applyOfflineSnapshot(snapshot, true);
+            cachedPreviewShown = true;
+          }
+        } catch (error) {
+          console.warn("Could not show the cached workspace during sign-in.", error);
+        }
+      }
+      if (!cachedPreviewShown) {
+        offlineReadOnly = false;
+        $("#app-shell").classList.remove("offline-read-only");
+        $("#offline-read-only-banner").hidden = true;
+      }
       updateOfflineAccessButton();
       cloudUser = user;
-      workspaceUsers = [];
+      if (!cachedPreviewShown) workspaceUsers = [];
       currentPreparedBy = createdByForUser(user);
       createdByUsers = [];
       createdByUsersLocationId = "";
       form.elements.preparedBy.value = currentPreparedBy;
       renderCreatedByOptions();
-      setAuthStatus("Loading your online orders…");
+      if (!cachedPreviewShown) setAuthStatus("Loading your online orders…");
       try {
         const roleResult = await supabaseClient.from("workspace_user_roles")
           .select("role,driver_key,location_id").eq("user_id", user.id).maybeSingle();
@@ -4146,12 +4180,16 @@
           await loadCloudData(true, { saveSnapshot: false });
           void applyYesterdayOrderTransfers();
         }
+        offlineReadOnly = false;
+        $("#app-shell").classList.remove("offline-read-only");
+        $("#offline-read-only-banner").hidden = true;
         $("#auth-gate").hidden = true;
         $("#app-shell").hidden = false;
         $("#storage-description").textContent = `Signed in as ${user.email || "workspace member"}.`;
         renderLoadedApp();
         subscribeToCloudChanges();
         void saveOfflineSnapshot();
+        void loadWorkspaceMessages();
         if (cloudRole === "driver") {
           renderCreatedByOptions(currentPreparedBy);
         } else {
@@ -4159,6 +4197,7 @@
           if (cloudRole === "owner") void loadWorkspaceUsers();
         }
       } catch (error) {
+        offlineReadOnly = false;
         cloudUser = null;
         cloudRole = "staff";
         ownerDriverOrderSummaries = null;
@@ -4173,6 +4212,8 @@
         returnedTiles = [];
         catalogApprovals = [];
         $("#app-shell").hidden = true;
+        $("#app-shell").classList.remove("offline-read-only");
+        $("#offline-read-only-banner").hidden = true;
         console.error("Could not load the online workspace.", error);
         showAuthGate(`Could not load online data: ${error.message}`, true);
       }
@@ -4189,6 +4230,7 @@
     if (cloudChannel && supabaseClient) supabaseClient.removeChannel(cloudChannel);
     cloudChannel = null;
     clearTimeout(cloudRefreshTimer);
+    clearTimeout(messageRefreshTimer);
     offlineReadOnly = false;
     preferredOfflineUserId = "";
     $("#app-shell").classList.remove("offline-read-only");
@@ -4201,7 +4243,10 @@
     cloudRole = "staff";
     ownerDriverOrderSummaries = null;
     cloudDriverKey = "";
+    workspaceMessages = [];
+    selectedMessageRecipientIds.clear();
     setView("overview");
+    renderWorkspaceMessages();
     orders = [];
     drivers = [];
     selectedShaaficiDriverPhone = "";
@@ -6651,7 +6696,7 @@
   }
 
   function setView(name, { recordHistory = true, confirmUnsaved = true } = {}) {
-    if (cloudDeployment && cloudRole === "driver" && name !== "drivers" && name !== "profile") {
+    if (cloudDeployment && cloudRole === "driver" && !["drivers", "messages", "profile"].includes(name)) {
       name = "drivers";
       recordHistory = false;
       confirmUnsaved = false;
@@ -6669,11 +6714,12 @@
     $$(".view").forEach((view) => view.classList.toggle("active", view.id === `${name}-view`));
     $$("[data-view]").forEach((link) => link.classList.toggle("active", link.dataset.view === name));
     $("#app-back-button").hidden = name === "overview";
-    const labels = { overview: "Overview", orders: "All orders", catalog: "Product catalog", history: "User activity log", notifications: "Notifications", reports: "Reports", "transfer-history": "Transfer history", "item-history": "Item history", "product-uploads": "Excel upload history", "returned-tiles": "Returned tiles", drivers: "Drivers", users: "Users", profile: "Your profile", "new-order": editingId ? "Edit order" : "Create an order", "print-preview": "Print preview" };
+    const labels = { overview: "Overview", orders: "All orders", catalog: "Product catalog", history: "User activity log", notifications: "Notifications", messages: "Messages", reports: "Reports", "transfer-history": "Transfer history", "item-history": "Item history", "product-uploads": "Excel upload history", "returned-tiles": "Returned tiles", drivers: "Drivers", users: "Users", profile: "Your profile", "new-order": editingId ? "Edit order" : "Create an order", "print-preview": "Print preview" };
     $("#breadcrumb-current").textContent = labels[name] || "Overview";
     if (name === "orders") renderAllOrders();
     if (name === "history") renderHistory();
     if (name === "notifications") renderNotifications();
+    if (name === "messages") void loadWorkspaceMessages();
     if (name === "reports") renderReports();
     if (name === "catalog") renderProductCatalogTable();
     if (name === "transfer-history") renderTransferHistory();
@@ -8823,6 +8869,108 @@
     renderNotifications();
   }
 
+  function renderWorkspaceMessages() {
+    const unreadCount = workspaceMessages.filter((message) => !message.read_at).length;
+    const badge = $("#nav-message-count");
+    badge.textContent = String(unreadCount);
+    badge.hidden = unreadCount === 0;
+    $("#messages-mark-read").disabled = offlineReadOnly || unreadCount === 0;
+    const cards = workspaceMessages.map((message) => {
+      const card = document.createElement("article");
+      card.className = `workspace-message${message.read_at ? "" : " workspace-message-unread"}`;
+      const heading = document.createElement("div");
+      heading.className = "workspace-message-heading";
+      const time = document.createElement("time");
+      const createdAt = new Date(message.created_at);
+      time.textContent = Number.isNaN(createdAt.getTime())
+        ? "Date unavailable"
+        : new Intl.DateTimeFormat("en", { dateStyle: "medium", timeStyle: "short" }).format(createdAt);
+      if (!Number.isNaN(createdAt.getTime())) time.dateTime = createdAt.toISOString();
+      const state = document.createElement("span");
+      state.textContent = message.read_at ? "Read" : "Unread";
+      const sender = document.createElement("span");
+      sender.textContent = "Workspace owner";
+      heading.append(time, sender, state);
+      const body = document.createElement("p");
+      body.textContent = message.body;
+      card.append(heading, body);
+      return card;
+    });
+    $("#workspace-messages-list").replaceChildren(...cards);
+    $("#messages-empty").hidden = workspaceMessages.length > 0;
+  }
+
+  async function loadWorkspaceMessages() {
+    const status = $("#messages-status");
+    status.classList.remove("error");
+    if (!cloudUser) {
+      workspaceMessages = [];
+      renderWorkspaceMessages();
+      status.textContent = "Sign in to load your messages.";
+      return;
+    }
+    if (offlineReadOnly) {
+      workspaceMessages = [];
+      renderWorkspaceMessages();
+      status.textContent = "Reconnect to load your messages.";
+      return;
+    }
+    status.textContent = "Loading messages…";
+    try {
+      const { data, error } = await supabaseClient.from("workspace_messages")
+        .select("id,body,created_at,read_at")
+        .eq("recipient_id", cloudUser.id)
+        .order("created_at", { ascending: false })
+        .limit(100);
+      if (error) {
+        if (["42P01", "PGRST205"].includes(error.code)) {
+          throw new Error("In-app messaging is not enabled yet. Apply supabase/migrations/20261206_workspace_messages.sql in Supabase.");
+        }
+        throw error;
+      }
+      workspaceMessages = data || [];
+      renderWorkspaceMessages();
+      status.textContent = "";
+    } catch (error) {
+      console.error("Could not load workspace messages.", error);
+      status.textContent = error.message || "Could not load messages.";
+      status.classList.add("error");
+    }
+  }
+
+  async function markWorkspaceMessagesRead() {
+    if (!cloudUser || offlineReadOnly) return;
+    const unreadIds = workspaceMessages
+      .filter((message) => !message.read_at)
+      .map((message) => message.id);
+    if (!unreadIds.length) return;
+    const button = $("#messages-mark-read");
+    button.disabled = true;
+    const status = $("#messages-status");
+    status.classList.remove("error");
+    status.textContent = "Marking messages as read…";
+    try {
+      const { error } = await supabaseClient.from("workspace_messages")
+        .update({ read_at: new Date().toISOString() })
+        .in("id", unreadIds)
+        .eq("recipient_id", cloudUser.id)
+        .is("read_at", null);
+      if (error) throw error;
+      const readAt = new Date().toISOString();
+      workspaceMessages = workspaceMessages.map((message) =>
+        unreadIds.includes(message.id) ? { ...message, read_at: readAt } : message
+      );
+      renderWorkspaceMessages();
+      status.textContent = "Messages marked as read.";
+    } catch (error) {
+      console.error("Could not mark workspace messages as read.", error);
+      status.textContent = error.message || "Could not mark messages as read.";
+      status.classList.add("error");
+    } finally {
+      renderWorkspaceMessages();
+    }
+  }
+
   let reportRows = [];
   function renderReports() {
     const from = $("#report-date-from").value;
@@ -10288,6 +10436,8 @@
   });
   $("#history-search").addEventListener("input", renderHistory);
   $("#notifications-mark-read").addEventListener("click", markNotificationsRead);
+  $("#messages-refresh").addEventListener("click", loadWorkspaceMessages);
+  $("#messages-mark-read").addEventListener("click", markWorkspaceMessagesRead);
   ["report-date-from", "report-date-to", "report-product-filter", "report-branch-filter"]
     .forEach((id) => $(`#${id}`).addEventListener("input", renderReports));
   $("#report-clear-filters").addEventListener("click", () => {
@@ -10321,16 +10471,16 @@
   });
   $("#user-form").addEventListener("submit", saveWorkspaceUser);
   $("#users-refresh").addEventListener("click", loadWorkspaceUsers);
-  $("#user-sms-audience").addEventListener("change", renderWorkspaceUsers);
-  $("#select-all-sms-users").addEventListener("change", (event) => {
+  $("#workspace-message-audience").addEventListener("change", renderWorkspaceUsers);
+  $("#select-all-message-users").addEventListener("change", (event) => {
     workspaceUsers.forEach((user) => {
-      if (!user.active || !isValidSmsPhone(user.phone)) return;
-      if (event.target.checked) selectedSmsUserIds.add(user.id);
-      else selectedSmsUserIds.delete(user.id);
+      if (!user.active) return;
+      if (event.target.checked) selectedMessageRecipientIds.add(user.id);
+      else selectedMessageRecipientIds.delete(user.id);
     });
     renderWorkspaceUsers();
   });
-  $("#send-user-sms").addEventListener("click", sendWorkspaceSms);
+  $("#send-workspace-message").addEventListener("click", sendWorkspaceMessage);
   $("#cancel-user-edit").addEventListener("click", resetManagedUserForm);
   $("#managed-user-role").addEventListener("change", () => {
     const isDriver = cloudRole === "owner" && $("#managed-user-role").value === "driver";
@@ -10849,6 +10999,7 @@
     renderUnassignedOrders();
     const isDriver = cloudDeployment && cloudRole === "driver";
     const canManageUsers = cloudDeployment && cloudRole === "owner";
+    const canViewMessages = cloudDeployment && Boolean(cloudUser);
     const canViewDriverOrderTotals = cloudDeployment && cloudRole === "owner";
     $("#app-shell").hidden = false;
     $("#app-shell").classList.toggle("offline-read-only", offlineReadOnly);
@@ -10856,11 +11007,14 @@
     $("#auth-gate").hidden = true;
     $("#sign-out").hidden = !cloudDeployment;
     $$("[data-view]").forEach((link) => {
+      const viewName = link.dataset.view;
       link.hidden = isDriver
-        ? link.dataset.view !== "drivers"
-        : link.dataset.view === "users" && !canManageUsers;
+        ? !["drivers", "messages"].includes(viewName)
+        : (viewName === "users" && !canManageUsers)
+          || (viewName === "messages" && !canViewMessages);
     });
     $("#users-view").hidden = !canManageUsers;
+    $("#messages-view").hidden = !canViewMessages;
     $("#add-catalog-product").hidden = cloudDeployment && !["owner", "admin"].includes(cloudRole);
     $("#upload-workbook").hidden = cloudDeployment && !["owner", "admin"].includes(cloudRole);
     $("#approvals-panel").hidden = !cloudDeployment || isDriver;

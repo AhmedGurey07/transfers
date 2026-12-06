@@ -729,13 +729,20 @@ form button { font-size: 12px; }
 .users-list-panel { min-width: 0; overflow: hidden; }
 .users-list-panel .table-scroll { overflow-x: auto; }
 .users-list-panel table { min-width: 900px; }
-.user-sms-panel { margin: 14px 0; padding: 14px; }
-.user-sms-panel .field { max-width: 720px; }
-.user-sms-panel textarea { resize: vertical; }
-.user-sms-panel .form-actions { align-items: center; gap: 12px; }
-#user-sms-status { color: var(--muted); font-size: 11px; }
-#user-sms-status.error { color: var(--danger, #b42318); }
-#workspace-users input[type="checkbox"], #select-all-sms-users { width: 16px; height: 16px; accent-color: var(--accent); }
+.workspace-message-compose { margin: 14px 0; padding: 14px; }
+.workspace-message-compose .field { max-width: 720px; }
+.workspace-message-compose textarea { resize: vertical; }
+.workspace-message-compose .form-actions { align-items: center; gap: 12px; }
+#workspace-message-send-status { color: var(--muted); font-size: 11px; }
+#workspace-message-send-status.error { color: var(--danger, #b42318); }
+#workspace-users input[type="checkbox"], #select-all-message-users { width: 16px; height: 16px; accent-color: var(--green); }
+.message-inbox-actions { display: flex; align-items: center; gap: 8px; }
+.workspace-message-list { display: grid; gap: 10px; }
+.workspace-message { padding: 14px 16px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface); }
+.workspace-message-unread { border-color: var(--green); background: var(--green-light); }
+.workspace-message-heading { display: flex; align-items: center; justify-content: space-between; gap: 12px; color: var(--muted); font-size: 10px; }
+.workspace-message-heading span { color: var(--green); font-weight: 700; }
+.workspace-message p { margin: 10px 0 0; color: var(--ink); font-size: 12px; line-height: 1.6; white-space: pre-wrap; overflow-wrap: anywhere; }
 .drivers-directory-panel { min-width: 0; overflow: hidden; }
 #drivers-view .drivers-directory-search { width: 100%; margin-bottom: 10px; }
 #drivers-view .drivers-directory-panel .table-scroll,
@@ -883,6 +890,10 @@ form button { font-size: 12px; }
 .profile-avatar-preview { width: 76px; height: 76px; margin: 0 0 12px; border: 1px solid var(--line); border-radius: 50%; object-fit: cover; }
 @media (max-width: 820px) { .users-layout, .drivers-layout { grid-template-columns: 1fr; } }
 @media (max-width: 820px) { .drivers-order-browser { grid-template-columns: 1fr; } }
+@media (max-width: 620px) {
+  .message-inbox-actions { width: 100%; justify-content: flex-start; flex-wrap: wrap; }
+  .workspace-message { padding: 12px; }
+}
 @media (max-width: 620px) { .driver-delivery-summary { grid-template-columns: repeat(2,minmax(0,1fr)); } .driver-analytics-grid { grid-template-columns: 1fr; } }
 @media (max-width: 620px) { .driver-order-panel { padding: 14px 11px; } .driver-order-navigation { flex-wrap: wrap; } .driver-order-navigation .button { font-size: 9px; } .driver-delivery-fields { grid-template-columns: 1fr; } .driver-delivery-tracker-heading { flex-direction: column; } .driver-delivery-filter, .driver-delivery-filter select { width: 100%; } .driver-delivery-list-item { align-items: flex-start; flex-direction: column; } }
 @media (max-width: 620px) { .navigation { grid-template-columns: repeat(6,minmax(0,1fr)); } .navigation .nav-link[data-view="catalog"], .navigation .nav-link[data-view="users"]:not([hidden]) { display: flex; } }

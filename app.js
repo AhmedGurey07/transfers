@@ -212,6 +212,9 @@
   let unassignedOrders = [];
   let driverNotesPanelOpen = false;
   let ownerDriverOrderSummaries = null;
+  let ownerDriverOrderSummariesPromise = null;
+  let ownerDriverOrderSummariesError = "";
+  let ownerDriverOrderSummariesRequest = 0;
   let offlineReadOnly = false;
   let preferredOfflineUserId = "";
   let currentPreparedBy = "Eng Ahmed Gurey";
@@ -2746,7 +2749,7 @@
   function applyOfflineSnapshot(snapshot, reconnecting = false) {
     cloudUser = snapshot.user;
     cloudRole = snapshot.role;
-    ownerDriverOrderSummaries = null;
+    resetOwnerDriverOrderSummaries();
     cloudDriverKey = snapshot.driverKey || "";
     cloudLocationId = snapshot.locationId;
     activeLocationId = snapshot.locationId;
@@ -3115,28 +3118,29 @@
     const knownOldOrderIds = importLocalData
       ? [...new Set(localOrdersForImport.map((order) => order.id))]
       : [];
-    const orderNumberRpc = isOwner ? "normalize_saved_order_numbers" : "resolve_order_number_aliases";
-    const { data: orderNumberResult, error: orderNumberMigrationError } = await rpcWithLoginTimeout(
-      orderNumberRpc,
-      { p_known_old_ids: knownOldOrderIds },
-      3000
-    );
-    if (orderNumberMigrationError) {
-      console.error("Could not verify branch order numbers.", orderNumberMigrationError);
-    } else {
-      const receivedIdMap = isOwner ? orderNumberResult?.idMap : orderNumberResult;
-      if (!receivedIdMap || typeof receivedIdMap !== "object" || Array.isArray(receivedIdMap)) {
-        console.error("The order-number migration returned an invalid result.", orderNumberResult);
+    if (importLocalData) {
+      const { data: orderNumberResult, error: orderNumberMigrationError } = await rpcWithLoginTimeout(
+        isOwner ? "normalize_saved_order_numbers_once" : "resolve_order_number_aliases",
+        { p_known_old_ids: knownOldOrderIds },
+        3000
+      );
+      if (orderNumberMigrationError) {
+        console.error("Could not verify branch order numbers.", orderNumberMigrationError);
       } else {
-        orderNumberMigrationReady = true;
-        orderNumberIdMap = receivedIdMap;
-        if (isOwner && Number(orderNumberResult.renamedCount) > 0) {
-          showToast(`${orderNumberResult.renamedCount} existing order${Number(orderNumberResult.renamedCount) === 1 ? " was" : "s were"} assigned branch order numbers.`);
+        const receivedIdMap = isOwner ? orderNumberResult?.idMap : orderNumberResult;
+        if (!receivedIdMap || typeof receivedIdMap !== "object" || Array.isArray(receivedIdMap)) {
+          console.error("The order-number migration returned an invalid result.", orderNumberResult);
+        } else {
+          orderNumberMigrationReady = true;
+          orderNumberIdMap = receivedIdMap;
+          if (isOwner && Number(orderNumberResult.renamedCount) > 0) {
+            showToast(`${orderNumberResult.renamedCount} existing order${Number(orderNumberResult.renamedCount) === 1 ? " was" : "s were"} assigned branch order numbers.`);
+          }
         }
       }
     }
-    if (isOwner) {
-      void rpcWithLoginTimeout("normalize_saved_driver_phones_063", {}, 3000)
+    if (isOwner && importLocalData) {
+      void rpcWithLoginTimeout("normalize_saved_driver_phones_063_once", {}, 3000)
         .then(({ data: migratedDriverCount, error: migrationError }) => {
           if (migrationError) {
             console.warn("Background driver normalization skipped.", migrationError.message);
@@ -3147,9 +3151,6 @@
           }
         });
     }
-    const ownerDriverOrderSummariesPromise = isOwner
-      ? loadOwnerDriverOrderSummaries()
-      : Promise.resolve(null);
     const orderQuery = fetchPagedOrderRows("id,data,location_id", {
       locationId: activeLocationId,
       includeUnassigned: isOwner
@@ -3161,19 +3162,17 @@
       .select("id,data,location_id")
       .eq("location_id", activeLocationId)
       .order("id");
-    const onlineOrdersQuery = importLocalData && isOwner
-      ? fetchPagedOrderRows("id,data,location_id")
+    const onlineOrdersQuery = importLocalData && isOwner && localOrdersForImport.length
+      ? fetchPagedOrderRows("id,location_id,transfer_id:data->>transferId")
       : Promise.resolve({ data: null, error: null });
-    const [orderResult, driverResult, catalogResult, returnResult, onlineOrdersResult, ownerOrderSummaries] = await Promise.all([
+    const [orderResult, driverResult, catalogResult, returnResult, onlineOrdersResult] = await Promise.all([
       orderQuery,
       driverQuery,
       supabaseClient.from("workspace_catalog").select("data")
         .eq("catalog_key", "default").eq("location_id", activeLocationId).maybeSingle(),
       returnQuery,
-      onlineOrdersQuery,
-      ownerDriverOrderSummariesPromise
+      onlineOrdersQuery
     ]);
-    ownerDriverOrderSummaries = ownerOrderSummaries;
     if (orderResult.error) throw orderResult.error;
     if (driverResult.error) throw driverResult.error;
     if (catalogResult.error) throw catalogResult.error;
@@ -3221,7 +3220,7 @@
     let orderData = orderResult.data
       .filter((row) => row.location_id === activeLocationId)
       .map((row) => ({ ...row.data, id: row.id, locationId: row.location_id }));
-    if (importLocalData) {
+    if (importLocalData && localOrdersForImport.length) {
       const scopedLocalOrders = localOrdersForImport.map((order) => ({
         ...order,
         id: orderNumberIdMap[order.id] || order.id
@@ -3230,8 +3229,8 @@
       const onlineOrderIds = new Set(onlineImportRows.map((row) => row.id));
       const onlineTransferKeys = new Set(onlineImportRows
         .map((row) => getOrderTransferKey(
-          row.location_id || row.data?.locationId || DEFAULT_LOCATION_ID,
-          row.data?.transferId
+          row.location_id || DEFAULT_LOCATION_ID,
+          row.transfer_id
         ))
         .filter(Boolean));
       const seenLocalTransferKeys = new Set();
@@ -3251,7 +3250,7 @@
         });
       }
       if (!orderNumberMigrationReady && scopedLocalOrders.length) {
-        showToast("Local orders were kept on this device and not imported. Apply the order-number migration in Supabase, then sign in again.");
+        showToast("Local orders were kept on this device and not imported. Apply the latest order-number and startup-performance migrations in Supabase, then sign in again.");
       }
       if (missingOrders.length) {
         const numberedOrders = await assignOrderNumbers(missingOrders);
@@ -3332,6 +3331,10 @@
     if (render) {
       renderLoadedWorkspaceData();
       setSyncStatus("Online · orders and drivers sync across signed-in devices.");
+    }
+    if (isOwner && !$("#driver-order-totals-panel").hidden) {
+      resetOwnerDriverOrderSummaries();
+      ensureOwnerDriverOrderSummaries();
     }
     if (saveSnapshot) await saveOfflineSnapshot();
   }
@@ -4126,6 +4129,7 @@
   async function activateCloudSession(user) {
     if (cloudActivationPromise) return cloudActivationPromise;
     const activation = (async () => {
+      resetOwnerDriverOrderSummaries();
       preferredOfflineUserId = user.id;
       let cachedPreviewShown = false;
       if (readOfflineCacheInfo()?.userId === user.id) {
@@ -4239,6 +4243,7 @@
     clearTimeout(cloudRefreshTimer);
     clearTimeout(messageRefreshTimer);
     offlineReadOnly = false;
+    resetOwnerDriverOrderSummaries();
     preferredOfflineUserId = "";
     $("#app-shell").classList.remove("offline-read-only");
     $("#offline-read-only-banner").hidden = true;
@@ -5055,6 +5060,39 @@
     return summaries;
   }
 
+  function resetOwnerDriverOrderSummaries() {
+    ownerDriverOrderSummaries = null;
+    ownerDriverOrderSummariesPromise = null;
+    ownerDriverOrderSummariesError = "";
+    ownerDriverOrderSummariesRequest += 1;
+  }
+
+  function ensureOwnerDriverOrderSummaries() {
+    if (ownerDriverOrderSummaries !== null || ownerDriverOrderSummariesPromise
+      || cloudRole !== "owner" || offlineReadOnly || !cloudUser?.id) return;
+    const userId = cloudUser.id;
+    const requestId = ++ownerDriverOrderSummariesRequest;
+    ownerDriverOrderSummariesError = "";
+    const request = loadOwnerDriverOrderSummaries();
+    ownerDriverOrderSummariesPromise = request;
+    void request.then((summaries) => {
+      if (requestId === ownerDriverOrderSummariesRequest
+        && cloudUser?.id === userId && cloudRole === "owner") {
+        ownerDriverOrderSummaries = summaries;
+      }
+    }).catch((error) => {
+      if (requestId !== ownerDriverOrderSummariesRequest || cloudUser?.id !== userId) return;
+      console.error("Could not load all-branch driver order totals.", error);
+      ownerDriverOrderSummariesError = error.message || "Could not load all-branch order totals.";
+    }).finally(() => {
+      if (requestId !== ownerDriverOrderSummariesRequest) return;
+      ownerDriverOrderSummariesPromise = null;
+      if (cloudUser?.id === userId && !$("#driver-order-totals-panel").hidden) {
+        renderDriverOrderTotals();
+      }
+    });
+  }
+
   function getDriverOrderCountByLocation(driver, locationId) {
     if (!ownerDriverOrderSummaries) return null;
     const driverName = driver.name.trim().toLocaleLowerCase();
@@ -5173,7 +5211,13 @@
 
     $("#driver-order-totals-description").textContent = ownerDriverOrderSummaries
       ? "All-time, non-deleted order totals by branch. Visible to the owner only."
-      : "Connect to the internet to load all-branch order totals.";
+      : ownerDriverOrderSummariesPromise
+        ? "Loading all-branch order totals…"
+        : ownerDriverOrderSummariesError
+          ? `Could not load all-branch order totals: ${ownerDriverOrderSummariesError} Close and reopen this panel to retry.`
+          : offlineReadOnly
+            ? "Connect to the internet to load all-branch order totals."
+            : "Open this panel to load all-branch order totals.";
     header.replaceChildren();
     list.replaceChildren();
     const columns = ["Driver", "Phone number", "Total orders", ...WORKSPACE_LOCATIONS.map((branch) => branch.name)];
@@ -10727,6 +10771,8 @@
     if (!panel.hidden) {
       $("#shaafici-driver-panel").hidden = true;
       $("#show-shaafici-drivers").setAttribute("aria-expanded", "false");
+      ownerDriverOrderSummariesError = "";
+      ensureOwnerDriverOrderSummaries();
       renderDriverOrderTotals();
     }
   });

@@ -216,6 +216,7 @@
   let preferredOfflineUserId = "";
   let currentPreparedBy = "Eng Ahmed Gurey";
   let workspaceUsers = [];
+  const selectedSmsUserIds = new Set();
   let createdByUsers = [];
   let createdByUsersLocationId = "";
   let cloudChannel = null;
@@ -3504,6 +3505,96 @@
       body.append(row);
     });
     labelTableRows(body);
+    updateSmsRecipientControls();
+  }
+
+  function isValidSmsPhone(phone) {
+    return /^\+[1-9]\d{7,14}$/.test(String(phone || "").trim());
+  }
+
+  function getSmsRecipients() {
+    const activeUsers = workspaceUsers.filter((user) => user.active);
+    return $("#user-sms-audience").value === "all"
+      ? activeUsers
+      : activeUsers.filter((user) => selectedSmsUserIds.has(user.id));
+  }
+
+  function updateSmsRecipientControls() {
+    const allUsers = workspaceUsers.filter((user) => user.active && isValidSmsPhone(user.phone));
+    const selectAll = $("#select-all-sms-users");
+    const selectedUsers = workspaceUsers.filter((user) =>
+      user.active && isValidSmsPhone(user.phone) && selectedSmsUserIds.has(user.id)
+    );
+    selectAll.disabled = $("#user-sms-audience").value !== "selected" || allUsers.length === 0;
+    selectAll.checked = allUsers.length > 0 && selectedUsers.length === allUsers.length;
+    selectAll.indeterminate = selectedUsers.length > 0 && selectedUsers.length < allUsers.length;
+    $("#send-user-sms").disabled = offlineReadOnly || workspaceUsers.length === 0;
+  }
+
+  async function sendWorkspaceSms() {
+    const message = $("#user-sms-message").value.trim();
+    const recipients = getSmsRecipients();
+    const status = $("#user-sms-status");
+    status.classList.remove("error");
+    if (!message) {
+      status.textContent = "Enter a message first.";
+      status.classList.add("error");
+      return;
+    }
+    if (!recipients.length) {
+      status.textContent = "Choose at least one active user with a saved mobile number.";
+      status.classList.add("error");
+      return;
+    }
+    const missingPhoneCount = recipients.filter((user) => !isValidSmsPhone(user.phone)).length;
+    if (missingPhoneCount) {
+      status.textContent = `${missingPhoneCount} selected active user${missingPhoneCount === 1 ? " has" : "s have"} no mobile number. Add one before sending.`;
+      status.classList.add("error");
+      return;
+    }
+    if (!window.confirm(`Send this SMS to ${recipients.length} active user${recipients.length === 1 ? "" : "s"}? Your SMS provider may charge for each message.`)) return;
+
+    const button = $("#send-user-sms");
+    button.disabled = true;
+    status.textContent = `Sending to ${recipients.length} user${recipients.length === 1 ? "" : "s"}…`;
+    try {
+      const { data, error } = await supabaseClient.functions.invoke("send-user-sms", {
+        body: {
+          audience: $("#user-sms-audience").value,
+          userIds: recipients.map((user) => user.id),
+          message
+        }
+      });
+      if (error) {
+        let detail = error.message || "Could not send SMS.";
+        if (error.context instanceof Response) {
+          try {
+            const responseData = await error.context.clone().json();
+            if (typeof responseData.error === "string") detail = responseData.error;
+          } catch (parseError) {
+            console.error("Could not read SMS error response.", parseError);
+          }
+        }
+        throw new Error(detail);
+      }
+      if (data?.error) throw new Error(data.error);
+      if (data?.failedCount) {
+        const failedNames = Array.isArray(data.failures)
+          ? data.failures.slice(0, 3).map((failure) => failure.name).join(", ")
+          : "";
+        status.textContent = `Sent to ${data.sentCount}; failed for ${data.failedCount}${failedNames ? ` (${failedNames}${data.failedCount > 3 ? ", …" : ""})` : ""}. Check provider logs before retrying.`;
+        status.classList.add("error");
+      } else {
+        status.textContent = `SMS sent to ${data.sentCount} user${data.sentCount === 1 ? "" : "s"}.`;
+        $("#user-sms-message").value = "";
+      }
+    } catch (error) {
+      console.error("Could not send workspace SMS.", error);
+      status.textContent = error.message || "Could not send SMS.";
+      status.classList.add("error");
+    } finally {
+      updateSmsRecipientControls();
+    }
   }
 
   async function assignUnassignedOrder(order, select, button) {
@@ -3576,6 +3667,7 @@
     $("#save-managed-user").textContent = "Create user";
     $("#cancel-user-edit").hidden = true;
     $("#managed-user-email").readOnly = false;
+    $("#managed-user-phone").value = "";
     $("#managed-user-role").value = "staff";
     $("#managed-user-role-field").hidden = cloudRole !== "owner";
     $("#managed-user-role").querySelector('option[value="owner"]').hidden = true;
@@ -3595,9 +3687,25 @@
     $("#users-empty").hidden = workspaceUsers.length > 0;
     workspaceUsers.forEach((user) => {
       const row = document.createElement("tr");
+      const selectCell = document.createElement("td");
+      const selectUser = document.createElement("input");
+      selectUser.type = "checkbox";
+      selectUser.checked = selectedSmsUserIds.has(user.id);
+      selectUser.disabled = $("#user-sms-audience").value !== "selected"
+        || !user.active
+        || !isValidSmsPhone(user.phone);
+      selectUser.setAttribute("aria-label", `Select ${user.name || user.email} for SMS`);
+      selectUser.addEventListener("change", () => {
+        if (selectUser.checked) selectedSmsUserIds.add(user.id);
+        else selectedSmsUserIds.delete(user.id);
+        updateSmsRecipientControls();
+      });
+      selectCell.append(selectUser);
+      row.append(selectCell);
       const values = [
         user.name || "—",
         user.email || "—",
+        user.phone || "—",
         user.role.charAt(0).toUpperCase() + user.role.slice(1),
         user.role === "owner"
           ? "All locations"
@@ -3746,6 +3854,7 @@
     $("#managed-user-id").value = user.id;
     $("#managed-user-name").value = user.name;
     $("#managed-user-email").value = user.email;
+    $("#managed-user-phone").value = user.phone || "";
     $("#managed-user-role").value = user.role;
     $("#managed-user-role-field").hidden = cloudRole !== "owner";
     $("#managed-user-role").querySelector('option[value="owner"]').hidden = user.role !== "owner";
@@ -3807,6 +3916,7 @@
     const payload = {
       name: $("#managed-user-name").value.trim(),
       email: $("#managed-user-email").value.trim(),
+      phone: $("#managed-user-phone").value.trim(),
       role,
       driverKey,
       locationId
@@ -10211,6 +10321,16 @@
   });
   $("#user-form").addEventListener("submit", saveWorkspaceUser);
   $("#users-refresh").addEventListener("click", loadWorkspaceUsers);
+  $("#user-sms-audience").addEventListener("change", renderWorkspaceUsers);
+  $("#select-all-sms-users").addEventListener("change", (event) => {
+    workspaceUsers.forEach((user) => {
+      if (!user.active || !isValidSmsPhone(user.phone)) return;
+      if (event.target.checked) selectedSmsUserIds.add(user.id);
+      else selectedSmsUserIds.delete(user.id);
+    });
+    renderWorkspaceUsers();
+  });
+  $("#send-user-sms").addEventListener("click", sendWorkspaceSms);
   $("#cancel-user-edit").addEventListener("click", resetManagedUserForm);
   $("#managed-user-role").addEventListener("change", () => {
     const isDriver = cloudRole === "owner" && $("#managed-user-role").value === "driver";

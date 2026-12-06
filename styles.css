@@ -728,7 +728,14 @@ form button { font-size: 12px; }
 .drivers-directory-panel { grid-column: 1 / -1; }
 .users-list-panel { min-width: 0; overflow: hidden; }
 .users-list-panel .table-scroll { overflow-x: auto; }
-.users-list-panel table { min-width: 620px; }
+.users-list-panel table { min-width: 900px; }
+.user-sms-panel { margin: 14px 0; padding: 14px; }
+.user-sms-panel .field { max-width: 720px; }
+.user-sms-panel textarea { resize: vertical; }
+.user-sms-panel .form-actions { align-items: center; gap: 12px; }
+#user-sms-status { color: var(--muted); font-size: 11px; }
+#user-sms-status.error { color: var(--danger, #b42318); }
+#workspace-users input[type="checkbox"], #select-all-sms-users { width: 16px; height: 16px; accent-color: var(--accent); }
 .drivers-directory-panel { min-width: 0; overflow: hidden; }
 #drivers-view .drivers-directory-search { width: 100%; margin-bottom: 10px; }
 #drivers-view .drivers-directory-panel .table-scroll,

@@ -1,14 +1,14 @@
-const CACHE_NAME = "shaafici-order-desk-v148";
+const CACHE_NAME = "shaafici-order-desk-v149";
 const APP_SHELL = [
   "./",
   "./index.html",
-  "./styles.css?v=web-44",
+  "./styles.css?v=web-45",
   "./supabase-config.js",
   "./products.js",
   "./vendor/pdfjs/pdf.min.js",
   "./vendor/pdfjs/pdf.worker.min.js",
   "./vendor/html2canvas/html2canvas.min.js",
-  "./app.js?v=web-44",
+  "./app.js?v=web-45",
   "./manifest.webmanifest?v=202611232334",
   "./shaafici-warehouse-200-logo.png",
   "./shaafici-warehouse-200-logo-dark.png",

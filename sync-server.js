@@ -165,67 +165,15 @@ const server = http.createServer(async (request, response) => {
     return;
   }
   if (requestUrl.pathname === "/api/data" && request.method === "GET") {
-    try {
-      await refreshSources();
-      if (!sourceData) {
-        sendJson(request, response, 503, { ok: false, error: sourceError || "Waiting for the source files to load." });
-        return;
-      }
-      sendJson(request, response, 200, { ok: true, data: sourceData, warning: sourceError });
-    } catch (error) {
-      sendJson(request, response, 503, { ok: false, error: error.message });
-    }
+    sendJson(request, response, 410, { ok: false, error: "Automatic Excel source sync is disabled." });
     return;
   }
   if (requestUrl.pathname === "/api/refresh" && request.method === "POST") {
-    try {
-      await refreshSources(true);
-      if (!sourceData || sourceError) {
-        sendJson(request, response, 503, { ok: false, error: sourceError || "Could not read the source files." });
-        return;
-      }
-      sendJson(request, response, 200, { ok: true, data: sourceData });
-    } catch (error) {
-      sendJson(request, response, 503, { ok: false, error: error.message });
-    }
+    sendJson(request, response, 410, { ok: false, error: "Automatic Excel source sync is disabled." });
     return;
   }
   if (requestUrl.pathname === "/api/write-workbook" && request.method === "POST") {
-    const maxPayloadSize = 10 * 1024 * 1024;
-    const chunks = [];
-    let received = 0;
-    request.on("data", (chunk) => {
-      received += chunk.length;
-      if (received > maxPayloadSize) {
-        request.destroy();
-        return;
-      }
-      chunks.push(chunk);
-    });
-    request.on("end", async () => {
-      const payloadPath = path.join(root, `.catalog-update-${process.pid}.json`);
-      try {
-        const body = Buffer.concat(chunks).toString("utf8");
-        const parsed = JSON.parse(body);
-        await fs.promises.writeFile(payloadPath, JSON.stringify(parsed), "utf8");
-        await new Promise((resolve, reject) => execFile("powershell.exe", [
-          "-NoLogo", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", writerScript
-        ], {
-          windowsHide: true,
-          maxBuffer: 4 * 1024 * 1024,
-          env: { ...process.env, ORDER_DESK_WORKBOOK_PATH: activeWorkbookPath, ORDER_DESK_CATALOG_PAYLOAD: payloadPath }
-        }, (error, stdout, stderr) => error
-          ? reject(new Error((stderr || error.message).trim()))
-          : resolve(stdout)));
-        await refreshSources(true);
-        if (!sourceData || sourceError) throw new Error(sourceError || "The workbook was saved but could not be read back.");
-        sendJson(request, response, 200, { ok: true, data: sourceData });
-      } catch (error) {
-        sendJson(request, response, 500, { ok: false, error: error.message || "Could not update the Excel workbook." });
-      } finally {
-        try { await fs.promises.unlink(payloadPath); } catch {}
-      }
-    });
+    sendJson(request, response, 410, { ok: false, error: "Automatic Excel workbook writing is disabled." });
     return;
   }
   if (requestUrl.pathname === "/api/upload-workbook" && request.method === "POST") {
@@ -356,25 +304,13 @@ const server = http.createServer(async (request, response) => {
 server.listen(port, "127.0.0.1", () => {
   const apiAddress = `http://127.0.0.1:${port}/`;
   const appAddress = pathToFileURL(path.join(root, "index.html")).href;
-  console.log(`SHAAFICI Inventory live sync is running at ${apiAddress}`);
+  console.log(`SHAAFICI Inventory local server is running at ${apiAddress}`);
   execFile("cmd.exe", ["/c", "start", "", appAddress], { windowsHide: true }, (error) => {
     if (error) console.error(`Could not open the browser automatically: ${error.message}`);
   });
-  refreshSources(true);
 });
 
-const sourceCheck = setInterval(() => {
-  if (!sourceData || refreshInProgress) return;
-  try {
-    if (getSourceStamp() !== goodSourceStamp) refreshSources();
-  } catch (error) {
-    sourceError = error.message;
-    console.error(`Could not check the source files: ${sourceError}`);
-  }
-}, 2000);
-
 function shutdown() {
-  clearInterval(sourceCheck);
   server.close(() => process.exit(0));
 }
 

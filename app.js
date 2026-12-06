@@ -1973,13 +1973,9 @@
     const note = $("#offline-cache-note");
     const label = $("#offline-open-label-full");
     if (!button || !note || !label) return;
-    const info = readOfflineCacheInfo();
-    const available = Boolean(info && (!preferredOfflineUserId || info.userId === preferredOfflineUserId));
-    button.hidden = !available;
-    note.hidden = !available;
-    if (available) {
-      label.textContent = `Open cached workspace for ${info.email} (read-only)`;
-    }
+    button.hidden = true;
+    note.hidden = true;
+    label.textContent = "";
   }
 
   async function saveOfflineSnapshot() {
@@ -2207,33 +2203,7 @@
       );
   }
 
-  async function syncCatalogToWorkbook(data = currentCatalogData()) {
-    const fileApp = location.protocol === "file:";
-    const localServer = fileApp || location.protocol === "http:" && ["127.0.0.1", "localhost"].includes(location.hostname);
-    if (!localServer) {
-      setSyncStatus("Database saved · Excel sync requires the local sync server.", true);
-      return false;
-    }
-    const apiBase = fileApp ? "http://127.0.0.1:8765" : "";
-    const response = await fetch(`${apiBase}/api/write-workbook`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(data),
-      cache: "no-store",
-      mode: fileApp ? "cors" : "same-origin"
-    });
-    const result = await response.json();
-    if (!response.ok || !result.ok) throw new Error(result.error || "Could not update the Excel workbook.");
-    applySyncedSourceData({
-      ...result.data,
-      uploads: Array.isArray(data.uploads) ? data.uploads : catalogUploadBatches
-    });
-    lastSyncedVersion = result.data.version;
-    setSyncStatus(`Excel workbook updated · ${result.data.products.length.toLocaleString("en")} products.`);
-    return true;
-  }
-
-  async function saveCatalogToCloud(data = currentCatalogData(), syncWorkbook = true) {
+  async function saveCatalogToCloud(data = currentCatalogData(), _syncWorkbook = false) {
     if (offlineReadOnly) throw new Error("Offline access is read-only. Reconnect and reload before making changes.");
     if (!supabaseClient || !cloudUser) {
       throw new Error("Sign in to save catalog changes to the database.");
@@ -2245,7 +2215,6 @@
       updated_at: new Date().toISOString()
     }, { onConflict: "location_id,catalog_key" });
     if (error) throw formatLocationSaveError(error, "catalog");
-    if (syncWorkbook && activeLocationId === DEFAULT_LOCATION_ID) await syncCatalogToWorkbook(data);
     await saveOfflineSnapshot();
   }
 
@@ -2687,50 +2656,6 @@
     }
   }
 
-  async function syncSourceData(force = false) {
-    const fileApp = location.protocol === "file:";
-    const localServer = location.protocol === "http:" && ["127.0.0.1", "localhost"].includes(location.hostname);
-    if (!fileApp && !localServer) {
-      setSyncStatus("Live sync off — start the local sync server.");
-      return;
-    }
-    if (syncInProgress) return;
-    syncInProgress = true;
-    try {
-      const apiBase = fileApp ? "http://127.0.0.1:8765" : "";
-      const response = await fetch(`${apiBase}/api/${force ? "refresh" : "data"}`, {
-        method: force ? "POST" : "GET",
-        cache: "no-store",
-        mode: fileApp ? "cors" : "same-origin"
-      });
-      const result = await response.json();
-      if (!response.ok || !result.ok) throw new Error(result.error || "Could not read the original files.");
-      if (result.data.version !== lastSyncedVersion) {
-        applySyncedSourceData(result.data);
-        lastSyncedVersion = result.data.version;
-        if (cloudUser && supabaseClient) await saveCatalogToCloud(currentCatalogData(), false);
-      }
-      if (result.warning) {
-        if (result.warning !== lastSyncError) console.error("Live source sync warning.", result.warning);
-        lastSyncError = result.warning;
-        setSyncStatus("Sync warning — using last good data. " + result.warning, true);
-      } else {
-        lastSyncError = "";
-        setSyncStatus(`Live sync active · checked ${new Intl.DateTimeFormat("en", {
-          hour: "numeric",
-          minute: "2-digit"
-        }).format(new Date())}.`);
-      }
-    } catch (error) {
-      const message = error.message || "Could not connect to the local sync helper.";
-      if (message !== lastSyncError) console.error("Could not sync the original Excel and converter files.", error);
-      lastSyncError = message;
-      setSyncStatus(`Live sync unavailable — ${message}`, true);
-    } finally {
-      syncInProgress = false;
-    }
-  }
-
   function setAuthStatus(message, isError = false) {
     const status = $("#auth-status");
     status.textContent = message;
@@ -2746,7 +2671,7 @@
     updateOfflineAccessButton();
   }
 
-  function applyOfflineSnapshot(snapshot, reconnecting = false) {
+  function applyOfflineSnapshot(snapshot, reconnecting = false, readOnly = true) {
     cloudUser = snapshot.user;
     cloudRole = snapshot.role;
     resetOwnerDriverOrderSummaries();
@@ -2774,31 +2699,18 @@
       selectedShaaficiOrderIndex = 0;
     }
 
-    offlineReadOnly = true;
+    offlineReadOnly = readOnly;
     $("#auth-gate").hidden = true;
     $("#app-shell").hidden = false;
     renderLoadedApp();
-    $("#app-shell").classList.add("offline-read-only");
-    $("#offline-read-only-banner").hidden = false;
-    $("#offline-reload").hidden = reconnecting || navigator.onLine;
+    $("#app-shell").classList.toggle("offline-read-only", readOnly);
+    $("#offline-read-only-banner").hidden = true;
     $("#storage-description").textContent = reconnecting
       ? `Refreshing the online workspace for ${snapshot.user.email || "workspace member"}.`
-      : `Offline read-only copy for ${snapshot.user.email || "workspace member"}.`;
-    const bannerText = $("#offline-read-only-banner span");
-    const bannerTitle = document.createElement("strong");
-    bannerTitle.textContent = reconnecting ? "SYNCING · READ ONLY" : "OFFLINE · READ ONLY";
-    bannerText.replaceChildren(
-      bannerTitle,
-      document.createTextNode(reconnecting
-        ? " Cached data is shown while the current workspace loads."
-        : " Viewing the last saved workspace copy on this device.")
-    );
+      : `Signed in as ${snapshot.user.email || "workspace member"}.`;
     setSyncStatus(reconnecting
-      ? "Refreshing your online workspace…"
-      : `Offline · read-only copy saved ${new Intl.DateTimeFormat("en", {
-        dateStyle: "medium",
-        timeStyle: "short"
-      }).format(snapshot.savedAt)}.`, !reconnecting);
+      ? "Refreshing latest workspace data…"
+      : "Opening saved workspace data…");
     updateOfflineAccessButton();
   }
 
@@ -4136,7 +4048,7 @@
         try {
           const snapshot = await loadOfflineSnapshot();
           if (snapshot.user.id === user.id) {
-            applyOfflineSnapshot(snapshot, true);
+            applyOfflineSnapshot(snapshot, true, false);
             cachedPreviewShown = true;
           }
         } catch (error) {
@@ -4188,7 +4100,7 @@
         }
         if (cloudRole === "driver") await loadDriverCloudData();
         else {
-          await loadCloudData(true, { saveSnapshot: false });
+          await loadCloudData(false, { saveSnapshot: false });
           void applyYesterdayOrderTransfers();
         }
         offlineReadOnly = false;
@@ -11292,11 +11204,6 @@
     renderOverview();
     if (!isDriver && !offlineReadOnly) runScheduledReports();
     refreshPreview();
-    if (!cloudDeployment && (location.protocol === "file:"
-      || location.protocol === "http:" && ["127.0.0.1", "localhost"].includes(location.hostname))) {
-      syncSourceData();
-      window.setInterval(() => syncSourceData(), 3000);
-    }
     if (isDriver) setView("drivers", { recordHistory: false, confirmUnsaved: false });
   }
 

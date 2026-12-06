@@ -25,18 +25,13 @@ supabase functions deploy manage-users
 supabase functions deploy manage-backups
 supabase functions deploy manage-workflows
 supabase functions deploy manage-driver-deliveries
-supabase functions deploy send-user-sms
 ```
 
 Supabase provides `SUPABASE_URL`, `SUPABASE_ANON_KEY`, and `SUPABASE_SERVICE_ROLE_KEY` to Edge Functions. Do not copy the service-role key into `supabase-config.js`, GitHub, or the browser.
 
-To enable SMS from **Users → Send an SMS**, configure a Twilio account and set its credentials as Supabase Edge Function secrets (never in website files):
+### In-app messages
 
-```text
-supabase secrets set TWILIO_ACCOUNT_SID=your_account_sid TWILIO_AUTH_TOKEN=your_auth_token TWILIO_FROM_NUMBER=+12345678900
-```
-
-The owner enters each recipient's phone number in international E.164 format (for example, `+252...`) on the Users page. The SMS function verifies the owner role, sends only to active workspace users, and requires a valid mobile number for every recipient before it sends anything. Sending SMS may incur provider charges; the UI asks for confirmation before sending.
+Before using the Messages inbox or sending messages from the Users page, run `supabase/migrations/20261206_workspace_messages.sql` in the Supabase SQL Editor. It creates the private per-user inbox, owner-only send function, read-state policies, and realtime updates. Run `supabase/migrations/20261206_workspace_sent_messages.sql` afterward to show the owner's sent-message history and recipient read counts in the Messages page. Run `supabase/migrations/20261206_workspace_sent_message_controls.sql` to show recipient names and let the owner hide a sent message from their own Sent list; recipients keep their copies. No SMS provider or phone numbers are required.
 
 All four Edge Functions check workspace roles server-side and use the service-role key only in Supabase. `manage-backups` lets the owner restore any location's backup and branch admins restore only their assigned branch's backup; it merges records without replacing existing orders, drivers, returns, or matching products. `manage-workflows` handles order, stock, and delivery approval decisions and lets owners or branch admins mark eligible driver transfers delivered, including selecting and delivering multiple transfers at once. `manage-driver-deliveries` lets a linked driver update only their assigned transfer's delivery progress.
 

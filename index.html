@@ -7,12 +7,12 @@
   <link rel="manifest" href="manifest.webmanifest?v=202611232334">
   <link rel="icon" type="image/png" sizes="512x512" href="shaafici-app-icon.png?v=202611232259">
   <title>SHAAFICI — Inventory</title>
-  <link rel="stylesheet" href="styles.css?v=web-48">
+  <link rel="stylesheet" href="styles.css?v=web-50">
   <script src="supabase-config.js"></script>
   <script src="products.js" defer></script>
   <script src="vendor/pdfjs/pdf.min.js" defer></script>
   <script src="vendor/html2canvas/html2canvas.min.js" defer></script>
-  <script src="app.js?v=web-48" defer></script>
+  <script src="app.js?v=web-50" defer></script>
 </head>
 <body>
   <section class="auth-gate" id="app-update-gate" aria-labelledby="app-update-title" hidden>
@@ -301,12 +301,18 @@
 
       <section class="view" id="messages-view" aria-labelledby="messages-title">
         <div class="page-heading">
-          <div><p class="eyebrow">PRIVATE WORKSPACE MESSAGES</p><h1 id="messages-title">Messages</h1><p class="welcome-copy">Read messages sent to your account. The latest 100 messages are shown.</p></div>
+          <div><p class="eyebrow">PRIVATE WORKSPACE MESSAGES</p><h1 id="messages-title">Messages</h1><p class="welcome-copy" id="messages-description">Read messages sent to your account. The latest 100 messages are shown.</p></div>
           <div class="message-inbox-actions"><button class="button button-secondary" type="button" id="messages-refresh">Refresh</button><button class="button button-secondary" type="button" id="messages-mark-read">Mark all as read</button></div>
         </div>
         <p class="auth-status" id="messages-status" role="status" aria-live="polite"></p>
         <div class="workspace-message-list" id="workspace-messages-list"></div>
         <div class="empty-state" id="messages-empty" hidden><span class="empty-icon">✉</span><strong>No messages yet</strong><span>Messages from your workspace owner will appear here.</span></div>
+        <section class="panel sent-messages-panel" id="sent-messages-panel" aria-labelledby="sent-messages-title" hidden>
+          <div class="panel-heading"><div><h2 id="sent-messages-title">Sent messages</h2><p>Your latest 100 sent messages, with recipient names and read counts.</p></div></div>
+          <p class="auth-status" id="sent-messages-status" role="status" aria-live="polite"></p>
+          <div class="workspace-message-list" id="sent-workspace-messages-list"></div>
+          <div class="empty-state" id="sent-messages-empty" hidden><span class="empty-icon">✉</span><strong>No sent messages yet</strong><span>Messages you send will appear here.</span></div>
+        </section>
       </section>
 
       <section class="view" id="reports-view" aria-labelledby="reports-title">

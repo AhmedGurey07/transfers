@@ -74,15 +74,21 @@ create table if not exists public.workspace_user_roles (
 
 create table if not exists public.workspace_messages (
   id uuid primary key default gen_random_uuid(),
+  send_id uuid not null default gen_random_uuid(),
   sender_id uuid not null references auth.users(id) on delete cascade,
   recipient_id uuid not null references auth.users(id) on delete cascade,
   body text not null check (char_length(btrim(body)) between 1 and 2000),
   created_at timestamptz not null default now(),
-  read_at timestamptz
+  read_at timestamptz,
+  sender_hidden_at timestamptz
 );
 
 create index if not exists workspace_messages_recipient_created_idx
   on public.workspace_messages (recipient_id, created_at desc);
+create index if not exists workspace_messages_sender_created_idx
+  on public.workspace_messages (sender_id, created_at desc);
+alter table public.workspace_messages
+  add column if not exists sender_hidden_at timestamptz;
 
 alter table public.workspace_user_roles
   add column if not exists driver_key text;
@@ -261,6 +267,16 @@ create policy "Users can read their own messages"
   to authenticated
   using (recipient_id = auth.uid());
 
+drop policy if exists "Owners can read messages they sent" on public.workspace_messages;
+create policy "Owners can read messages they sent"
+  on public.workspace_messages
+  for select
+  to authenticated
+  using (
+    sender_id = auth.uid()
+    and public.current_workspace_role() = 'owner'
+  );
+
 drop policy if exists "Users can mark their own messages read" on public.workspace_messages;
 create policy "Users can mark their own messages read"
   on public.workspace_messages
@@ -281,6 +297,7 @@ as $$
 declare
   caller_id uuid := auth.uid();
   message_body text := btrim(coalesce(p_body, ''));
+  message_send_id uuid := gen_random_uuid();
   target_ids uuid[];
   target_count integer;
   active_count integer;
@@ -325,8 +342,8 @@ begin
       using errcode = '22023';
   end if;
 
-  insert into public.workspace_messages (sender_id, recipient_id, body)
-  select caller_id, requested.user_id, message_body
+  insert into public.workspace_messages (sender_id, recipient_id, body, send_id)
+  select caller_id, requested.user_id, message_body, message_send_id
   from unnest(target_ids) as requested(user_id);
   get diagnostics inserted_count = row_count;
   return inserted_count;
@@ -335,6 +352,94 @@ $$;
 
 revoke all on function public.send_workspace_message(uuid[], text) from public, anon;
 grant execute on function public.send_workspace_message(uuid[], text) to authenticated;
+
+drop function if exists public.list_sent_workspace_messages(integer);
+
+create function public.list_sent_workspace_messages(p_limit integer default 100)
+returns table (
+  send_id uuid,
+  body text,
+  created_at timestamptz,
+  recipient_count integer,
+  read_count integer,
+  recipient_names text[]
+)
+language plpgsql
+stable
+security definer
+set search_path = public, pg_temp
+as $$
+declare
+  caller_id uuid := auth.uid();
+begin
+  if caller_id is null or public.current_workspace_role() is distinct from 'owner' then
+    raise exception 'Only the workspace owner can view sent messages.'
+      using errcode = '42501';
+  end if;
+
+  return query
+  select message.send_id,
+    message.body,
+    max(message.created_at),
+    count(*)::integer,
+    (count(*) filter (where message.read_at is not null))::integer,
+    array_agg(recipient_name.display_name order by lower(recipient_name.display_name), message.recipient_id)
+  from public.workspace_messages as message
+  join auth.users as recipient on recipient.id = message.recipient_id
+  cross join lateral (
+    select coalesce(
+      nullif(btrim(recipient.raw_user_meta_data ->> 'display_name'), ''),
+      nullif(btrim(recipient.raw_user_meta_data ->> 'username'), ''),
+      nullif(btrim(split_part(coalesce(recipient.email, ''), '@', 1)), ''),
+      'Workspace user'
+    ) as display_name
+  ) as recipient_name
+  where message.sender_id = caller_id
+    and message.sender_hidden_at is null
+  group by message.send_id, message.body
+  order by max(message.created_at) desc
+  limit least(greatest(coalesce(p_limit, 100), 1), 100);
+end;
+$$;
+
+revoke all on function public.list_sent_workspace_messages(integer) from public, anon;
+grant execute on function public.list_sent_workspace_messages(integer) to authenticated;
+
+create or replace function public.hide_sent_workspace_message(p_send_id uuid)
+returns integer
+language plpgsql
+security definer
+set search_path = public, pg_temp
+as $$
+declare
+  caller_id uuid := auth.uid();
+  hidden_count integer;
+begin
+  if caller_id is null or public.current_workspace_role() is distinct from 'owner' then
+    raise exception 'Only the workspace owner can manage sent messages.'
+      using errcode = '42501';
+  end if;
+  if p_send_id is null then
+    raise exception 'Choose a sent message to remove.'
+      using errcode = '22023';
+  end if;
+
+  update public.workspace_messages
+  set sender_hidden_at = now()
+  where sender_id = caller_id
+    and send_id = p_send_id
+    and sender_hidden_at is null;
+  get diagnostics hidden_count = row_count;
+  if hidden_count = 0 then
+    raise exception 'Sent message is unavailable or has already been removed.'
+      using errcode = 'P0002';
+  end if;
+  return hidden_count;
+end;
+$$;
+
+revoke all on function public.hide_sent_workspace_message(uuid) from public, anon;
+grant execute on function public.hide_sent_workspace_message(uuid) to authenticated;
 
 create or replace function public.normalize_saved_driver_phones_063()
 returns integer

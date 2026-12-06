@@ -217,6 +217,9 @@
   let currentPreparedBy = "Eng Ahmed Gurey";
   let workspaceUsers = [];
   let workspaceMessages = [];
+  let workspaceMessagesLoaded = false;
+  let sentWorkspaceMessages = [];
+  let sentWorkspaceMessagesLoaded = false;
   const selectedMessageRecipientIds = new Set();
   let createdByUsers = [];
   let createdByUsersLocationId = "";
@@ -2756,6 +2759,9 @@
     catalogApprovals = Array.isArray(snapshot.catalogApprovals) ? snapshot.catalogApprovals : [];
     workspaceUsers = Array.isArray(snapshot.workspaceUsers) ? snapshot.workspaceUsers : [];
     workspaceMessages = [];
+    workspaceMessagesLoaded = false;
+    sentWorkspaceMessages = [];
+    sentWorkspaceMessagesLoaded = false;
     renderWorkspaceMessages();
     if (snapshot.catalog) applySyncedSourceData(snapshot.catalog);
     if (cloudRole === "driver") {
@@ -3738,6 +3744,7 @@
       selectedMessageRecipientIds.clear();
       renderWorkspaceUsers();
       void loadWorkspaceMessages();
+      if (cloudRole === "owner") void loadSentWorkspaceMessages();
     } catch (error) {
       console.error("Could not send workspace message.", error);
       status.textContent = error.message || "Could not send the message.";
@@ -4244,6 +4251,9 @@
     ownerDriverOrderSummaries = null;
     cloudDriverKey = "";
     workspaceMessages = [];
+    workspaceMessagesLoaded = false;
+    sentWorkspaceMessages = [];
+    sentWorkspaceMessagesLoaded = false;
     selectedMessageRecipientIds.clear();
     setView("overview");
     renderWorkspaceMessages();
@@ -6719,7 +6729,10 @@
     if (name === "orders") renderAllOrders();
     if (name === "history") renderHistory();
     if (name === "notifications") renderNotifications();
-    if (name === "messages") void loadWorkspaceMessages();
+    if (name === "messages") {
+      void loadWorkspaceMessages();
+      if (cloudRole === "owner") void loadSentWorkspaceMessages();
+    }
     if (name === "reports") renderReports();
     if (name === "catalog") renderProductCatalogTable();
     if (name === "transfer-history") renderTransferHistory();
@@ -8870,34 +8883,101 @@
   }
 
   function renderWorkspaceMessages() {
+    const isOwner = cloudRole === "owner";
+    $("#messages-description").textContent = isOwner
+      ? "Read your inbox and review messages you sent. The latest 100 messages are shown."
+      : "Read messages sent to your account. The latest 100 messages are shown.";
+    $("#sent-messages-panel").hidden = !isOwner;
     const unreadCount = workspaceMessages.filter((message) => !message.read_at).length;
     const badge = $("#nav-message-count");
     badge.textContent = String(unreadCount);
     badge.hidden = unreadCount === 0;
     $("#messages-mark-read").disabled = offlineReadOnly || unreadCount === 0;
     const cards = workspaceMessages.map((message) => {
-      const card = document.createElement("article");
-      card.className = `workspace-message${message.read_at ? "" : " workspace-message-unread"}`;
-      const heading = document.createElement("div");
-      heading.className = "workspace-message-heading";
-      const time = document.createElement("time");
-      const createdAt = new Date(message.created_at);
-      time.textContent = Number.isNaN(createdAt.getTime())
-        ? "Date unavailable"
-        : new Intl.DateTimeFormat("en", { dateStyle: "medium", timeStyle: "short" }).format(createdAt);
-      if (!Number.isNaN(createdAt.getTime())) time.dateTime = createdAt.toISOString();
-      const state = document.createElement("span");
-      state.textContent = message.read_at ? "Read" : "Unread";
-      const sender = document.createElement("span");
-      sender.textContent = "Workspace owner";
-      heading.append(time, sender, state);
-      const body = document.createElement("p");
-      body.textContent = message.body;
-      card.append(heading, body);
-      return card;
+      return createWorkspaceMessageCard(message, message.read_at ? "Read" : "Unread", {
+        unread: !message.read_at,
+        showSender: true
+      });
     });
     $("#workspace-messages-list").replaceChildren(...cards);
-    $("#messages-empty").hidden = workspaceMessages.length > 0;
+    $("#messages-empty").hidden = workspaceMessages.length > 0 || !workspaceMessagesLoaded;
+    renderSentWorkspaceMessages();
+  }
+
+  function createWorkspaceMessageCard(message, detail, {
+    unread = false,
+    showSender = false,
+    recipientNames,
+    deletableSendId = ""
+  } = {}) {
+    const card = document.createElement("article");
+    card.className = `workspace-message${unread ? " workspace-message-unread" : ""}`;
+    const heading = document.createElement("div");
+    heading.className = "workspace-message-heading";
+    const time = document.createElement("time");
+    const createdAt = new Date(message.created_at);
+    time.textContent = Number.isNaN(createdAt.getTime())
+      ? "Date unavailable"
+      : new Intl.DateTimeFormat("en", { dateStyle: "medium", timeStyle: "short" }).format(createdAt);
+    if (!Number.isNaN(createdAt.getTime())) time.dateTime = createdAt.toISOString();
+    heading.append(time);
+    if (showSender) {
+      const sender = document.createElement("span");
+      sender.textContent = "Workspace owner";
+      heading.append(sender);
+    }
+    const state = document.createElement("span");
+    state.textContent = detail;
+    heading.append(state);
+    if (Array.isArray(recipientNames)) {
+      const recipients = document.createElement("p");
+      recipients.className = "workspace-message-recipients";
+      recipients.textContent = recipientNames.length
+        ? `Recipients: ${recipientNames.join(", ")}`
+        : "Recipient names unavailable.";
+      card.append(heading, recipients);
+    } else {
+      card.append(heading);
+    }
+    const body = document.createElement("p");
+    body.textContent = message.body;
+    card.append(body);
+    if (deletableSendId) {
+      const actions = document.createElement("div");
+      actions.className = "workspace-message-actions";
+      const deleteButton = document.createElement("button");
+      deleteButton.className = "button button-quiet workspace-message-delete";
+      deleteButton.type = "button";
+      deleteButton.textContent = "Delete";
+      deleteButton.setAttribute("aria-label", "Delete this message from your Sent list");
+      deleteButton.addEventListener("click", () => {
+        void deleteSentWorkspaceMessage(deletableSendId, deleteButton);
+      });
+      actions.append(deleteButton);
+      card.append(actions);
+    }
+    return card;
+  }
+
+  function renderSentWorkspaceMessages() {
+    const isOwner = cloudRole === "owner";
+    $("#sent-messages-panel").hidden = !isOwner;
+    if (!isOwner) return;
+    const cards = sentWorkspaceMessages.map((message) => {
+      const recipients = Number(message.recipient_count) || 0;
+      const readCount = Number(message.read_count) || 0;
+      const detail = `Sent to ${recipients} user${recipients === 1 ? "" : "s"} · ${readCount} read`;
+      const recipientNames = Array.isArray(message.recipient_names)
+        ? message.recipient_names.filter((name) => typeof name === "string" && name.trim())
+          .map((name) => name.trim())
+        : undefined;
+      return createWorkspaceMessageCard(message, detail, {
+        recipientNames,
+        deletableSendId: recipientNames ? message.send_id : ""
+      });
+    });
+    $("#sent-workspace-messages-list").replaceChildren(...cards);
+    $("#sent-messages-empty").hidden = sentWorkspaceMessages.length > 0 || !sentWorkspaceMessagesLoaded;
   }
 
   async function loadWorkspaceMessages() {
@@ -8905,12 +8985,14 @@
     status.classList.remove("error");
     if (!cloudUser) {
       workspaceMessages = [];
+      workspaceMessagesLoaded = false;
       renderWorkspaceMessages();
       status.textContent = "Sign in to load your messages.";
       return;
     }
     if (offlineReadOnly) {
       workspaceMessages = [];
+      workspaceMessagesLoaded = false;
       renderWorkspaceMessages();
       status.textContent = "Reconnect to load your messages.";
       return;
@@ -8929,12 +9011,103 @@
         throw error;
       }
       workspaceMessages = data || [];
+      workspaceMessagesLoaded = true;
       renderWorkspaceMessages();
       status.textContent = "";
     } catch (error) {
       console.error("Could not load workspace messages.", error);
       status.textContent = error.message || "Could not load messages.";
       status.classList.add("error");
+    }
+  }
+
+  async function loadSentWorkspaceMessages() {
+    const status = $("#sent-messages-status");
+    status.classList.remove("error");
+    if (cloudRole !== "owner") {
+      sentWorkspaceMessages = [];
+      sentWorkspaceMessagesLoaded = false;
+      renderSentWorkspaceMessages();
+      return;
+    }
+    if (!cloudUser) {
+      sentWorkspaceMessages = [];
+      sentWorkspaceMessagesLoaded = false;
+      renderSentWorkspaceMessages();
+      status.textContent = "Sign in to load sent messages.";
+      return;
+    }
+    if (offlineReadOnly) {
+      sentWorkspaceMessages = [];
+      sentWorkspaceMessagesLoaded = false;
+      renderSentWorkspaceMessages();
+      status.textContent = "Reconnect to load sent messages.";
+      return;
+    }
+    status.textContent = "Loading sent messages…";
+    try {
+      const { data, error } = await supabaseClient.rpc("list_sent_workspace_messages", {
+        p_limit: 100
+      });
+      if (error) {
+        if (["42883", "PGRST202"].includes(error.code)) {
+          throw new Error("Sent message history is not enabled yet. Apply supabase/migrations/20261206_workspace_sent_messages.sql in Supabase.");
+        }
+        throw error;
+      }
+      sentWorkspaceMessages = data || [];
+      sentWorkspaceMessagesLoaded = true;
+      renderSentWorkspaceMessages();
+      const recipientNamesAvailable = sentWorkspaceMessages.every((message) =>
+        Array.isArray(message.recipient_names)
+      );
+      status.textContent = recipientNamesAvailable
+        ? ""
+        : "Apply supabase/migrations/20261206_workspace_sent_message_controls.sql to show recipient names and enable deletion.";
+    } catch (error) {
+      console.error("Could not load sent workspace messages.", error);
+      status.textContent = error.message || "Could not load sent messages.";
+      status.classList.add("error");
+      renderSentWorkspaceMessages();
+    }
+  }
+
+  async function deleteSentWorkspaceMessage(sendId, button) {
+    const status = $("#sent-messages-status");
+    status.classList.remove("error");
+    if (offlineReadOnly || cloudRole !== "owner") {
+      status.textContent = offlineReadOnly
+        ? "Reconnect to manage sent messages."
+        : "Only the workspace owner can manage sent messages.";
+      status.classList.add("error");
+      return;
+    }
+    if (!window.confirm("Remove this message from your Sent list? Recipients will keep their copies.")) return;
+
+    button.disabled = true;
+    status.textContent = "Removing from your Sent list…";
+    try {
+      const { data, error } = await supabaseClient.rpc("hide_sent_workspace_message", {
+        p_send_id: sendId
+      });
+      if (error) {
+        if (["42883", "PGRST202"].includes(error.code)) {
+          throw new Error("Sent-message deletion is not enabled yet. Apply supabase/migrations/20261206_workspace_sent_message_controls.sql in Supabase.");
+        }
+        throw error;
+      }
+      if (!Number.isInteger(Number(data)) || Number(data) < 1) {
+        throw new Error("Supabase did not confirm that the sent message was removed.");
+      }
+      sentWorkspaceMessages = sentWorkspaceMessages.filter((message) => message.send_id !== sendId);
+      renderSentWorkspaceMessages();
+      status.textContent = "Message removed from your Sent list. Recipients still have their copies.";
+    } catch (error) {
+      console.error("Could not remove sent workspace message.", error);
+      status.textContent = error.message || "Could not remove the sent message.";
+      status.classList.add("error");
+    } finally {
+      if (button.isConnected) button.disabled = false;
     }
   }
 
@@ -10436,7 +10609,10 @@
   });
   $("#history-search").addEventListener("input", renderHistory);
   $("#notifications-mark-read").addEventListener("click", markNotificationsRead);
-  $("#messages-refresh").addEventListener("click", loadWorkspaceMessages);
+  $("#messages-refresh").addEventListener("click", () => {
+    void loadWorkspaceMessages();
+    if (cloudRole === "owner") void loadSentWorkspaceMessages();
+  });
   $("#messages-mark-read").addEventListener("click", markWorkspaceMessagesRead);
   ["report-date-from", "report-date-to", "report-product-filter", "report-branch-filter"]
     .forEach((id) => $(`#${id}`).addEventListener("input", renderReports));

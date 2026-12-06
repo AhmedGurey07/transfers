@@ -735,6 +735,7 @@ form button { font-size: 12px; }
 .workspace-message-compose .form-actions { align-items: center; gap: 12px; }
 #workspace-message-send-status { color: var(--muted); font-size: 11px; }
 #workspace-message-send-status.error { color: var(--danger, #b42318); }
+.sent-messages-panel { margin-top: 18px; }
 #workspace-users input[type="checkbox"], #select-all-message-users { width: 16px; height: 16px; accent-color: var(--green); }
 .message-inbox-actions { display: flex; align-items: center; gap: 8px; }
 .workspace-message-list { display: grid; gap: 10px; }
@@ -743,6 +744,9 @@ form button { font-size: 12px; }
 .workspace-message-heading { display: flex; align-items: center; justify-content: space-between; gap: 12px; color: var(--muted); font-size: 10px; }
 .workspace-message-heading span { color: var(--green); font-weight: 700; }
 .workspace-message p { margin: 10px 0 0; color: var(--ink); font-size: 12px; line-height: 1.6; white-space: pre-wrap; overflow-wrap: anywhere; }
+.workspace-message .workspace-message-recipients { color: var(--muted); font-size: 11px; }
+.workspace-message-actions { display: flex; justify-content: flex-end; margin-top: 10px; }
+.workspace-message-delete { font-size: 10px; }
 .drivers-directory-panel { min-width: 0; overflow: hidden; }
 #drivers-view .drivers-directory-search { width: 100%; margin-bottom: 10px; }
 #drivers-view .drivers-directory-panel .table-scroll,

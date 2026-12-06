@@ -1024,17 +1024,17 @@ create policy "Workspace staff can manage orders"
   for all
   to authenticated
   using (
-    public.current_workspace_role() = 'owner'
+    (select public.current_workspace_role()) in ('owner', 'admin')
     or (
-      public.current_workspace_role() in ('admin', 'staff')
-      and public.can_access_workspace_location(location_id)
+      (select public.current_workspace_role()) = 'staff'
+      and location_id = (select public.current_workspace_location_id())
     )
   )
   with check (
-    public.current_workspace_role() = 'owner'
+    (select public.current_workspace_role()) in ('owner', 'admin')
     or (
-      public.current_workspace_role() in ('admin', 'staff')
-      and public.can_access_workspace_location(location_id)
+      (select public.current_workspace_role()) = 'staff'
+      and location_id = (select public.current_workspace_location_id())
     )
   );
 
@@ -1043,14 +1043,14 @@ create policy "Drivers can read assigned orders"
   for select
   to authenticated
   using (
-    public.current_workspace_role() = 'driver'
-    and public.current_workspace_driver_key() is not null
-    and public.can_access_workspace_location(location_id)
+    (select public.current_workspace_role()) = 'driver'
+    and (select public.current_workspace_driver_key()) is not null
+    and location_id = (select public.current_workspace_location_id())
     and exists (
       select 1
       from public.drivers linked_driver
       where regexp_replace(coalesce(linked_driver.phone, ''), '[^0-9]', '', 'g')
-        = regexp_replace(public.current_workspace_driver_key(), '[^0-9]', '', 'g')
+        = regexp_replace((select public.current_workspace_driver_key()), '[^0-9]', '', 'g')
         and (
           (
             regexp_replace(coalesce(data->>'driverPhone', ''), '[^0-9]', '', 'g') <> ''

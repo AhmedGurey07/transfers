@@ -3048,6 +3048,24 @@
     }
   }
 
+  async function rpcWithLoginTimeout(rpcName, params, timeoutMs = 3000) {
+    let timer;
+    const timeout = new Promise((resolve) => {
+      timer = setTimeout(() => resolve({
+        data: null,
+        error: { message: "Migration verification timed out." }
+      }), timeoutMs);
+    });
+    try {
+      return await Promise.race([
+        supabaseClient.rpc(rpcName, params),
+        timeout
+      ]);
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
   async function loadCloudData(importLocalData, { render = true, saveSnapshot = true } = {}) {
     const isOwner = cloudRole === "owner";
     let localOrdersForImport = importLocalData ? loadOrders() : [];
@@ -3069,16 +3087,17 @@
       ? [...new Set(localOrdersForImport.map((order) => order.id))]
       : [];
     const orderNumberRpc = isOwner ? "normalize_saved_order_numbers" : "resolve_order_number_aliases";
-    const { data: orderNumberResult, error: orderNumberMigrationError } = await supabaseClient
-      .rpc(orderNumberRpc, { p_known_old_ids: knownOldOrderIds });
+    const { data: orderNumberResult, error: orderNumberMigrationError } = await rpcWithLoginTimeout(
+      orderNumberRpc,
+      { p_known_old_ids: knownOldOrderIds },
+      3000
+    );
     if (orderNumberMigrationError) {
       console.error("Could not verify branch order numbers.", orderNumberMigrationError);
-      showToast(`Order numbers could not be verified. Apply supabase/migrations/20261205_order_number_prefixes.sql in Supabase. ${orderNumberMigrationError.message}`);
     } else {
       const receivedIdMap = isOwner ? orderNumberResult?.idMap : orderNumberResult;
       if (!receivedIdMap || typeof receivedIdMap !== "object" || Array.isArray(receivedIdMap)) {
         console.error("The order-number migration returned an invalid result.", orderNumberResult);
-        showToast("Existing order numbers could not be verified. Check the Supabase order-number migration.");
       } else {
         orderNumberMigrationReady = true;
         orderNumberIdMap = receivedIdMap;
@@ -3088,14 +3107,16 @@
       }
     }
     if (isOwner) {
-      const { data: migratedDriverCount, error: migrationError } = await supabaseClient
-        .rpc("normalize_saved_driver_phones_063");
-      if (migrationError) {
-        console.error("Could not normalize saved driver phone numbers.", migrationError);
-        showToast(`Existing shared driver numbers were not changed. Apply supabase/migrations/20261205_driver_phone_prefix.sql in Supabase. ${migrationError.message}`);
-      } else if (Number(migratedDriverCount) > 0) {
-        showToast(`${migratedDriverCount} saved driver record${Number(migratedDriverCount) === 1 ? " was" : "s were"} normalized or merged. Names with the most orders were kept.`);
-      }
+      void rpcWithLoginTimeout("normalize_saved_driver_phones_063", {}, 3000)
+        .then(({ data: migratedDriverCount, error: migrationError }) => {
+          if (migrationError) {
+            console.warn("Background driver normalization skipped.", migrationError.message);
+            return;
+          }
+          if (Number(migratedDriverCount) > 0) {
+            showToast(`${migratedDriverCount} saved driver record${Number(migratedDriverCount) === 1 ? " was" : "s were"} normalized or merged.`);
+          }
+        });
     }
     const ownerDriverOrderSummariesPromise = isOwner
       ? loadOwnerDriverOrderSummaries()
@@ -4012,18 +4033,21 @@
         }
         if (cloudRole === "driver") await loadDriverCloudData();
         else {
-          await loadCloudData(true);
-          await applyYesterdayOrderTransfers();
+          await loadCloudData(true, { saveSnapshot: false });
+          void applyYesterdayOrderTransfers();
         }
-        if (cloudRole === "driver") renderCreatedByOptions(currentPreparedBy);
-        else await loadCreatedByUsers();
-        if (cloudRole === "owner") await loadWorkspaceUsers();
         $("#auth-gate").hidden = true;
         $("#app-shell").hidden = false;
         $("#storage-description").textContent = `Signed in as ${user.email || "workspace member"}.`;
         renderLoadedApp();
         subscribeToCloudChanges();
-        await saveOfflineSnapshot();
+        void saveOfflineSnapshot();
+        if (cloudRole === "driver") {
+          renderCreatedByOptions(currentPreparedBy);
+        } else {
+          void loadCreatedByUsers();
+          if (cloudRole === "owner") void loadWorkspaceUsers();
+        }
       } catch (error) {
         cloudUser = null;
         cloudRole = "staff";

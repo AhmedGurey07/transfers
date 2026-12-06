@@ -457,29 +457,23 @@ declare
   renamed_count integer;
   unassigned_count integer;
   known_id_map jsonb;
-  branch record;
-  legacy_order record;
-  last_number bigint;
 begin
   if auth.uid() is null or public.current_workspace_role() is distinct from 'owner' then
     raise exception 'Only the workspace owner can normalize order numbers.'
       using errcode = '42501';
   end if;
 
-  lock table public.orders in share row exclusive mode;
-  lock table public.workspace_order_sequences in exclusive mode;
-
   drop table if exists pg_temp.order_number_migration_map;
   create temporary table order_number_migration_map (
     old_id text primary key,
-    new_id text not null unique,
+    new_id text not null,
     staging_id text not null unique,
     location_id text not null
   ) on commit drop;
 
-  for branch in
-    select locations.location_id, locations.prefix
-    from (values
+  insert into pg_temp.order_number_migration_map (old_id, new_id, staging_id, location_id)
+  with branch_prefixes(location_id, prefix) as (
+    values
       ('warehouse-200', 'WH2'),
       ('warehouse-150', 'WH1'),
       ('main-branch-store', 'MBS'),
@@ -489,42 +483,46 @@ begin
       ('dum-store', 'DMS'),
       ('borama-store', 'BRS'),
       ('elec-store', 'ELS')
-    ) as locations(location_id, prefix)
-  loop
-    select coalesce(max((regexp_match(id, '^' || branch.prefix || '-([0-9]+)$'))[1]::bigint), 0)
-    into last_number
-    from public.orders;
-
-    select greatest(last_number, coalesce((
-      select next_number
-      from public.workspace_order_sequences
-      where location_id = branch.location_id
-    ), 0))
-    into last_number;
-
-    for legacy_order in
-      select id, data
-      from public.orders
-      where location_id = branch.location_id
-        and id !~ ('^' || branch.prefix || '-[0-9]+$')
-      order by
-        case
-          when coalesce(data->>'createdAt', '') ~ '^[0-9]+([.][0-9]+)?$'
-            then (data->>'createdAt')::numeric
+  ),
+  bases as (
+    select branch.location_id,
+      branch.prefix,
+      greatest(
+        coalesce((
+          select max((regexp_match(order_record.id, '^' || branch.prefix || '-([0-9]+)$'))[1]::bigint)
+          from public.orders order_record
+        ), 0),
+        coalesce((
+          select sequence.next_number
+          from public.workspace_order_sequences sequence
+          where sequence.location_id = branch.location_id
+        ), 0)
+      ) as base_number
+    from branch_prefixes branch
+  ),
+  legacy as (
+    select order_record.id,
+      order_record.location_id,
+      row_number() over (
+        partition by order_record.location_id
+        order by
+          case
+            when coalesce(order_record.data->>'createdAt', '') ~ '^[0-9]+([.][0-9]+)?$'
+              then (order_record.data->>'createdAt')::numeric
           else 0
         end,
-        id
-    loop
-      last_number := last_number + 1;
-      insert into pg_temp.order_number_migration_map (old_id, new_id, staging_id, location_id)
-      values (
-        legacy_order.id,
-        branch.prefix || '-' || lpad(last_number::text, 3, '0'),
-        '__order_number_migration__' || md5(legacy_order.id || clock_timestamp()::text || random()::text),
-        branch.location_id
-      );
-    end loop;
-  end loop;
+        order_record.id
+      ) as row_number
+    from public.orders order_record
+    join bases base on base.location_id = order_record.location_id
+    where order_record.id !~ ('^' || base.prefix || '-[0-9]+$')
+  )
+  select legacy.id,
+    base.prefix || '-' || lpad((base.base_number + legacy.row_number)::text, 3, '0'),
+    '__order_number_migration__' || md5(legacy.id || clock_timestamp()::text || random()::text),
+    legacy.location_id
+  from legacy
+  join bases base on base.location_id = legacy.location_id;
 
   select count(*)::integer
   into renamed_count

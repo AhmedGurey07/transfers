@@ -238,6 +238,8 @@ $$;
 update public.orders
 set location_id = public.location_id_from_branch(coalesce(data->>'branch', data->>'location', data->>'fromBranch', data->>'warehouse'))
 where location_id is null;
+create index if not exists orders_location_id_id_idx
+  on public.orders (location_id, id);
 
 update public.returned_tile_records
 set location_id = public.location_id_from_branch(

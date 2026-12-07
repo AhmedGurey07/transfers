@@ -2976,19 +2976,22 @@
   async function fetchPagedOrderRows(columns, { locationId = "", includeUnassigned = false } = {}) {
     const pageSize = 500;
     const rows = [];
-    for (let offset = 0; ; offset += pageSize) {
+    let lastId = "";
+    while (true) {
       let query = supabaseClient.from("orders").select(columns);
       if (includeUnassigned) {
         query = query.or(`location_id.eq.${locationId},location_id.is.null`);
       } else if (locationId) {
         query = query.eq("location_id", locationId);
       }
+      if (lastId) query = query.gt("id", lastId);
       const { data, error } = await query
         .order("id", { ascending: true })
-        .range(offset, offset + pageSize - 1);
+        .limit(pageSize);
       if (error) return { data: null, error };
       rows.push(...(data || []));
       if ((data || []).length < pageSize) return { data: rows, error: null };
+      lastId = data[data.length - 1].id;
     }
   }
 
@@ -3085,7 +3088,13 @@
       returnQuery,
       onlineOrdersQuery
     ]);
-    if (orderResult.error) throw orderResult.error;
+    if (orderResult.error) {
+      if (orderResult.error.code === "57014"
+        || /statement timeout|canceling statement/i.test(orderResult.error.message || "")) {
+        throw new Error("Supabase timed out loading orders. Ask the project owner to run supabase/migrations/20261206_workspace_order_rls_performance.sql in the Supabase SQL Editor, then try again.");
+      }
+      throw orderResult.error;
+    }
     if (driverResult.error) throw driverResult.error;
     if (catalogResult.error) throw catalogResult.error;
     if (onlineOrdersResult.error) throw onlineOrdersResult.error;
@@ -5575,6 +5584,7 @@
       button.addEventListener("click", () => {
         selectedShaaficiOrderIndex = index;
         renderShaaficiDrivers();
+        if (cloudRole === "driver") focusDriverDeliveryAction();
       });
       item.append(button);
       return item;
@@ -5656,6 +5666,14 @@
       !canViewRecipient || !order.deliveryConfirmationStatus || !order.deliveryNote;
   }
 
+  function focusDriverDeliveryAction() {
+    const form = $("#shaafici-driver-delivery-form");
+    const target = form.hidden ? $("#shaafici-driver-take") : $("#shaafici-delivered-to");
+    if (target.hidden) return;
+    target.scrollIntoView({ behavior: "smooth", block: "center" });
+    target.focus({ preventScroll: true });
+  }
+
   async function saveShaaficiDriverOrderAction(order, action, details = {}) {
     if (offlineReadOnly) throw new Error("Offline access is read-only. Reconnect and reload before making changes.");
     const result = await invokeDriverDelivery({ action, orderId: order.id, ...details });
@@ -5734,6 +5752,7 @@
     button.disabled = true;
     try {
       await saveShaaficiDriverOrderAction(order, "take");
+      focusDriverDeliveryAction();
     } catch (error) {
       console.error("Could not mark the driver transfer as taken.", error);
       status.textContent = error.message || "Could not update this transfer.";

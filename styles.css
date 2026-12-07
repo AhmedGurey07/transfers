@@ -840,6 +840,15 @@ form button { font-size: 12px; }
   background: rgba(255, 255, 255, .72);
   text-align: center;
 }
+.driver-rank-profile-avatar {
+  width: 44px;
+  height: 44px;
+  margin-bottom: 4px;
+  border: 2px solid #fff;
+  border-radius: 50%;
+  object-fit: cover;
+  box-shadow: 0 2px 7px rgba(37, 87, 50, .14);
+}
 .driver-rank-overline { color: #6f8373; font-size: 9px; font-weight: 800; letter-spacing: .8px; }
 .driver-rank-position {
   margin: 0;
@@ -2744,6 +2753,7 @@ form .auth-field input::placeholder {
   html[data-theme="dark"] .driver-rank-period,
   html[data-theme="dark"] .driver-rank-overline { color: #a6c6ad; }
   html[data-theme="dark"] .driver-rank-score { border-color: #385742; background: rgba(15, 26, 18, .55); }
+  html[data-theme="dark"] .driver-rank-profile-avatar { border-color: #263d2d; }
   html[data-theme="dark"] .driver-rank-position { color: #9cdbac; }
   html[data-theme="dark"] .driver-rank-position.is-loading,
   html[data-theme="dark"] .driver-rank-position.is-empty { color: var(--muted); }

@@ -2792,6 +2792,18 @@
     return getPublicProfilePhotoUrl(user?.user_metadata?.avatar_path);
   }
 
+  function renderDriverRankAvatar(user) {
+    const image = $("#shaafici-driver-rank-avatar");
+    const url = getProfileAvatarUrl(user);
+    image.onerror = () => {
+      image.hidden = true;
+      image.removeAttribute("src");
+    };
+    image.hidden = !url;
+    if (url) image.src = url;
+    else image.removeAttribute("src");
+  }
+
   function renderAccountAvatar(user) {
     const name = String(user?.user_metadata?.display_name || user?.email || "AG").trim();
     const initials = name.split(/\s+/).slice(0, 2).map((part) => part[0]).join("").toUpperCase() || "AG";
@@ -2919,6 +2931,7 @@
       if (!data.user) throw new Error("Supabase did not return your updated profile.");
       cloudUser = data.user;
       renderAccountAvatar(cloudUser);
+      renderDriverRankAvatar(cloudUser);
       prepareProfileForm();
       status.textContent = "Profile saved.";
       await saveOfflineSnapshot();
@@ -3312,6 +3325,7 @@
     const congratulations = $("#shaafici-driver-rank-congratulations");
     const peersSection = $("#shaafici-driver-rank-peers");
     const peersList = $("#shaafici-driver-rank-peers-list");
+    renderDriverRankAvatar(cloudUser);
     position.textContent = "Loading…";
     position.classList.remove("is-empty", "is-error");
     position.classList.add("is-loading");

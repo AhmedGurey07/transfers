@@ -7,13 +7,13 @@
   <link rel="manifest" href="manifest.webmanifest?v=202611232334">
   <link rel="icon" type="image/png" sizes="512x512" href="shaafici-app-icon.png?v=202611232259">
   <title>SHAAFICI — Inventory</title>
-  <link rel="stylesheet" href="styles.css?v=web-55">
+  <link rel="stylesheet" href="styles.css?v=web-61">
   <script src="supabase-config.js"></script>
   <script src="products.js" defer></script>
   <script src="vendor/pdfjs/pdf.min.js" defer></script>
   <script src="vendor/html2canvas/html2canvas.min.js" defer></script>
   <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2" defer></script>
-  <script src="app.js?v=web-55" defer></script>
+  <script src="app.js?v=web-61" defer></script>
 </head>
 <body>
   <section class="auth-gate" id="app-update-gate" aria-labelledby="app-update-title" hidden>
@@ -583,6 +583,31 @@
         </section>
         <section class="panel shaafici-driver-panel" id="shaafici-driver-panel" aria-labelledby="shaafici-driver-panel-title" hidden>
           <div class="panel-heading"><div><h2 id="shaafici-driver-panel-title">SHAAFICI Drivers</h2><p id="shaafici-driver-panel-description">Select a driver to review their orders one at a time.</p></div></div>
+          <article class="analytics-card driver-analytics-card driver-rank-card" id="shaafici-driver-rank" role="status" aria-live="polite" hidden>
+            <div class="analytics-card-heading">
+              <div class="driver-rank-title">
+                <span class="driver-rank-icon" aria-hidden="true">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" focusable="false">
+                    <circle cx="12" cy="8" r="5"></circle>
+                    <path d="m8.5 12-1 8 4.5-2.5 4.5 2.5-1-8"></path>
+                  </svg>
+                </span>
+                <div>
+                  <h3>Your driver ranking</h3>
+                  <span class="driver-rank-period">All-time · assigned orders</span>
+                </div>
+              </div>
+            </div>
+            <div class="driver-rank-score">
+              <span class="driver-rank-overline">YOUR POSITION</span>
+              <p class="driver-rank-position is-loading" id="shaafici-driver-rank-position">Loading…</p>
+            </div>
+            <p class="driver-rank-congratulations" id="shaafici-driver-rank-congratulations"></p>
+            <section class="driver-rank-peers" id="shaafici-driver-rank-peers" aria-label="Other top-ranked signed-in drivers" hidden>
+              <div class="driver-rank-peers-heading"><h4>Other top drivers</h4><span>Signed-in drivers</span></div>
+              <ol class="driver-rank-peers-list" id="shaafici-driver-rank-peers-list"></ol>
+            </section>
+          </article>
           <div class="driver-delivery-summary" aria-label="Delivery totals">
             <button id="shaafici-summary-assigned-card" type="button" data-driver-delivery-filter="all" aria-controls="shaafici-driver-delivery-list" aria-pressed="false" title="Show all assigned transfers"><strong id="shaafici-summary-assigned">0</strong><span>Assigned</span></button>
             <button id="shaafici-summary-delivered-card" type="button" data-driver-delivery-filter="delivered" aria-controls="shaafici-driver-delivery-list" aria-pressed="false" title="Show delivered transfers"><strong id="shaafici-summary-delivered">0</strong><span>Delivered</span></button>

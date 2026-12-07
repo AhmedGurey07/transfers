@@ -1,16 +1,16 @@
 {
-  "version": 55,
-  "baseUrl": "https://ahmedgurey07.github.io/transfers/web-updates/v55/",
+  "version": 61,
+  "baseUrl": "https://ahmedgurey07.github.io/transfers/web-updates/v61/",
   "files": [
     {
       "path": "app.js",
-      "sha256": "3c2f1b3138f7a80a2d09b761a4f94afcd9298a64d199ffd61eccf5f9aa862704",
-      "size": 522246
+      "sha256": "e061dff75c8e4efc66cba51252af671df8ddcc4adff77eb990d4e6df6ba6043d",
+      "size": 527390
     },
     {
       "path": "index.html",
-      "sha256": "a59656f8c9be2b4d571aa04b1ebc265c92651e35e864219526e501fbb654832f",
-      "size": 85323
+      "sha256": "d67a771b766251dc4164940bd57f326a8085710f1279a5823ff7034e42e8fcf7",
+      "size": 86941
     },
     {
       "path": "manifest.webmanifest",
@@ -24,7 +24,7 @@
     },
     {
       "path": "service-worker.js",
-      "sha256": "9ef4b9bde4029a85f9154f11f133d6064577d111f8d1a6e6b318ee9ad3b96003",
+      "sha256": "c16fbd0da9947c60af43d0c19f0a69b40e06256f6332a39b4a821370e6abf6a0",
       "size": 3091
     },
     {
@@ -79,8 +79,8 @@
     },
     {
       "path": "styles.css",
-      "sha256": "f712424ae323bce1833bf1705e743b1351d640fc8d4e46d3b332d162a08e5850",
-      "size": 174002
+      "sha256": "61f8c76f5867a2b281c8f28429eb0d83f6be771fc613ee47ef556ed2949ab880",
+      "size": 180432
     },
     {
       "path": "supabase-config.js",

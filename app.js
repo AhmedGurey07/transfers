@@ -212,6 +212,7 @@
   let cloudUser = null;
   let cloudRole = "staff";
   let cloudDriverKey = "";
+  let driverDeliveryRankRequest = 0;
   let cloudLocationId = "";
   let activeLocationId = WORKSPACE_LOCATION_NAMES.has(localStorage.getItem(ACTIVE_LOCATION_KEY))
     ? localStorage.getItem(ACTIVE_LOCATION_KEY)
@@ -2782,10 +2783,13 @@
     return path;
   }
 
-  function getProfileAvatarUrl(user) {
-    const path = user?.user_metadata?.avatar_path;
+  function getPublicProfilePhotoUrl(path) {
     if (typeof path !== "string" || !path) return "";
     return supabaseClient.storage.from("profile-photos").getPublicUrl(path).data.publicUrl;
+  }
+
+  function getProfileAvatarUrl(user) {
+    return getPublicProfilePhotoUrl(user?.user_metadata?.avatar_path);
   }
 
   function renderAccountAvatar(user) {
@@ -3296,8 +3300,109 @@
     selectedShaaficiOrderIndex = 0;
     renderSavedDrivers();
     renderAllOrders();
+    void loadDriverDeliveryRank();
     setSyncStatus("Online · showing orders assigned to your linked driver.");
     await saveOfflineSnapshot();
+  }
+
+  async function loadDriverDeliveryRank() {
+    const requestId = ++driverDeliveryRankRequest;
+    const userId = cloudUser?.id;
+    const position = $("#shaafici-driver-rank-position");
+    const congratulations = $("#shaafici-driver-rank-congratulations");
+    const peersSection = $("#shaafici-driver-rank-peers");
+    const peersList = $("#shaafici-driver-rank-peers-list");
+    position.textContent = "Loading…";
+    position.classList.remove("is-empty", "is-error");
+    position.classList.add("is-loading");
+    congratulations.textContent = "";
+    peersList.replaceChildren();
+    peersSection.hidden = true;
+    try {
+      const { data, error } = await supabaseClient.rpc("get_current_driver_delivery_rank");
+      if (error) throw error;
+      if (requestId !== driverDeliveryRankRequest || cloudUser?.id !== userId || cloudRole !== "driver") return;
+      const rankResult = Array.isArray(data) ? data[0] : null;
+      if (!rankResult) throw new Error("No rank was returned for the linked driver.");
+      const topDrivers = rankResult.other_top_drivers;
+      if (!Array.isArray(topDrivers) || topDrivers.length > 4) {
+        throw new Error("The driver leaderboard response is invalid.");
+      }
+      const seenRanks = new Set();
+      const validTopDrivers = topDrivers.map((driver) => {
+        const driverRank = Number(driver?.driver_rank);
+        const driverName = typeof driver?.driver_name === "string" ? driver.driver_name.trim() : "";
+        const profilePhotoPath = typeof driver?.profile_photo_path === "string"
+          ? driver.profile_photo_path.trim()
+          : "";
+        if (!Number.isInteger(driverRank) || driverRank < 1 || driverRank > 4
+          || !driverName || seenRanks.has(driverRank)) {
+          throw new Error("The driver leaderboard response is invalid.");
+        }
+        seenRanks.add(driverRank);
+        return { driverRank, driverName, profilePhotoPath };
+      });
+      validTopDrivers.sort((first, second) => first.driverRank - second.driverRank);
+      validTopDrivers.forEach((driver) => {
+        const item = document.createElement("li");
+        const driverRank = document.createElement("span");
+        driverRank.className = "driver-rank-peer-position";
+        driverRank.dataset.rank = String(driver.driverRank);
+        driverRank.textContent = `#${driver.driverRank}`;
+        const avatar = document.createElement("span");
+        avatar.className = "driver-rank-peer-avatar";
+        avatar.setAttribute("aria-hidden", "true");
+        avatar.textContent = driver.driverName
+          .split(/\s+/)
+          .slice(0, 2)
+          .map((part) => part[0])
+          .join("")
+          .toUpperCase();
+        if (driver.profilePhotoPath) {
+          const image = document.createElement("img");
+          image.alt = "";
+          image.loading = "lazy";
+          image.decoding = "async";
+          image.src = getPublicProfilePhotoUrl(driver.profilePhotoPath);
+          image.addEventListener("error", () => image.remove(), { once: true });
+          avatar.append(image);
+        }
+        const driverName = document.createElement("span");
+        driverName.className = "driver-rank-peer-name";
+        driverName.textContent = driver.driverName;
+        item.append(driverRank, avatar, driverName);
+        peersList.append(item);
+      });
+      peersSection.hidden = validTopDrivers.length === 0;
+      if (rankResult.driver_rank == null) {
+        position.classList.remove("is-loading", "is-error");
+        position.classList.add("is-empty");
+        position.textContent = "Not ranked yet";
+        congratulations.textContent = "Your first assigned order will place you in the all-time rankings.";
+        return;
+      }
+      const rank = Number(rankResult.driver_rank);
+      const totalDrivers = Number(rankResult.total_drivers);
+      if (!Number.isInteger(rank) || rank < 1
+        || !Number.isInteger(totalDrivers) || totalDrivers < rank
+        || typeof rankResult.is_top !== "boolean") {
+        throw new Error("The driver rank response is invalid.");
+      }
+      position.classList.remove("is-loading", "is-empty", "is-error");
+      position.textContent = `#${rank}`;
+      if (rankResult.is_top) {
+        congratulations.textContent = "Hambalyo waxaad tahay Darawalka ugu dalaabka badan";
+      }
+    } catch (error) {
+      if (requestId !== driverDeliveryRankRequest || cloudUser?.id !== userId || cloudRole !== "driver") return;
+      console.error("Could not load the driver's all-time rank.", error);
+      peersList.replaceChildren();
+      peersSection.hidden = true;
+      position.classList.remove("is-loading", "is-empty");
+      position.classList.add("is-error");
+      position.textContent = "Unavailable";
+      congratulations.textContent = "Ask the workspace owner to check the driver ranking setup.";
+    }
   }
 
   function setUsersStatus(message, isError = false) {
@@ -11222,6 +11327,7 @@
     $("#show-shaafici-drivers").setAttribute("aria-expanded", String(!$("#shaafici-driver-panel").hidden));
     $("#show-driver-order-totals").setAttribute("aria-expanded", String(!$("#driver-order-totals-panel").hidden));
     $("#drivers-title").textContent = isDriver ? "My deliveries" : "Drivers";
+    $("#shaafici-driver-rank").hidden = !isDriver;
     $("#drivers-view .page-heading .welcome-copy").textContent = isDriver
       ? "Review your assigned transfers and delivery status."
       : "Browse saved drivers and review their orders.";

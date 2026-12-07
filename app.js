@@ -24,6 +24,13 @@
     { id: "elec-store", name: "ELEC Store", type: "store" }
   ];
   const WORKSPACE_LOCATION_NAMES = new Map(WORKSPACE_LOCATIONS.map(({ id, name }) => [id, name]));
+  const STAFF_RESTRICTED_VIEWS = new Set([
+    "history",
+    "notifications",
+    "reports",
+    "product-uploads",
+    "drivers"
+  ]);
   const LEGACY_BRANCH_LOCATION_ALIASES = new Map([
     ["warehouse200", "warehouse-200"],
     ["warehouse200k", "warehouse-200"],
@@ -5271,6 +5278,14 @@
     return order.deliveryConfirmationStatus === "approved";
   }
 
+  function isDriverDeliveryAwaitingApproval(order) {
+    return order.deliveryConfirmationStatus === "pending";
+  }
+
+  function isDriverDeliveryNotDelivered(order) {
+    return !isDriverDeliveryApproved(order) && !isDriverDeliveryAwaitingApproval(order);
+  }
+
   function canAdminMarkDriverTransferDelivered(order) {
     return cloudDeployment
       && !offlineReadOnly
@@ -5284,7 +5299,7 @@
 
   function deliveryProgressLabel(order) {
     if (isDriverDeliveryApproved(order)) return "Delivered";
-    if (order.deliveryConfirmationStatus === "pending") return "Awaiting approval";
+    if (isDriverDeliveryAwaitingApproval(order)) return "Awaiting approval";
     if (order.deliveryConfirmationStatus === "rejected") return "Rejected — retry";
     if (normalizeOrderStatus(order.status) === "Cancelled") return "Cancelled";
     return "Not delivered";
@@ -5504,8 +5519,8 @@
     }
 
     const deliveredCount = driverOrders.filter(isDriverDeliveryApproved).length;
-    const awaitingCount = driverOrders.filter((order) => order.deliveryConfirmationStatus === "pending").length;
-    const notDeliveredCount = driverOrders.length - deliveredCount;
+    const awaitingCount = driverOrders.filter(isDriverDeliveryAwaitingApproval).length;
+    const notDeliveredCount = driverOrders.filter(isDriverDeliveryNotDelivered).length;
     updateDriverDeliverySummary(driverOrders.length, deliveredCount, awaitingCount, notDeliveredCount);
     $("#shaafici-driver-order-count").textContent =
       `${driverOrders.length} assigned · ${deliveredCount} delivered · ${awaitingCount} awaiting approval · ${notDeliveredCount} not delivered${dateRange ? " in selected period" : ""}`;
@@ -5514,9 +5529,9 @@
       const matchesStatus = deliveryFilter === "delivered"
         ? isDriverDeliveryApproved(order)
         : deliveryFilter === "awaiting"
-          ? order.deliveryConfirmationStatus === "pending"
+          ? isDriverDeliveryAwaitingApproval(order)
           : deliveryFilter === "not-delivered"
-            ? !isDriverDeliveryApproved(order)
+            ? isDriverDeliveryNotDelivered(order)
             : true;
       if (!matchesStatus) return false;
       const searchableText = [
@@ -5570,7 +5585,7 @@
       const details = document.createElement("small");
       details.textContent = [listedOrder.transferId, listedOrder.customer].filter(Boolean).join(" · ") || "No transfer details";
       const status = document.createElement("span");
-      const deliveryStatusClass = listedOrder.deliveryConfirmationStatus === "pending"
+      const deliveryStatusClass = isDriverDeliveryAwaitingApproval(listedOrder)
         ? "awaiting"
         : isDriverDeliveryApproved(listedOrder)
           ? "delivered"
@@ -6681,6 +6696,12 @@
   }
 
   function setView(name, { recordHistory = true, confirmUnsaved = true } = {}) {
+    if (cloudDeployment && cloudRole === "staff" && STAFF_RESTRICTED_VIEWS.has(name)) {
+      showToast("This section is not available to staff accounts.");
+      name = "overview";
+      recordHistory = false;
+      confirmUnsaved = false;
+    }
     if (cloudDeployment && cloudRole === "driver" && !["drivers", "messages", "profile"].includes(name)) {
       name = "drivers";
       recordHistory = false;
@@ -6703,7 +6724,7 @@
     $("#breadcrumb-current").textContent = labels[name] || "Overview";
     if (name === "orders") renderAllOrders();
     if (name === "history") renderHistory();
-    if (name === "notifications") renderNotifications();
+    if (name === "notifications") markNotificationsRead();
     if (name === "messages") {
       void loadWorkspaceMessages();
       if (cloudRole === "owner") void loadSentWorkspaceMessages();
@@ -9500,6 +9521,7 @@
   }
 
   function renderItemHistory() {
+    const productHistoryOnly = cloudDeployment && cloudRole === "staff";
     const query = $("#item-history-search").value.trim().toLowerCase();
     const selectedCatalogProduct = getCatalogProduct(itemHistoryProductFilter || query);
     const productFilter = itemHistoryProductFilter || (selectedCatalogProduct ? query : "");
@@ -9610,9 +9632,22 @@
         catalogChange: change,
         changedBy: entry.actor || usernameForUser(cloudUser)
       })));
-    const entries = [...orderEntries, ...adjustmentEntries, ...returnedTileEntries, ...catalogEditEntries]
+    const historyEntries = productHistoryOnly
+      ? [...adjustmentEntries, ...catalogEditEntries]
+      : [...orderEntries, ...adjustmentEntries, ...returnedTileEntries, ...catalogEditEntries];
+    const entries = historyEntries
       .filter(matchesSearch)
       .sort((left, right) => right.timestamp - left.timestamp);
+    $("#item-history-title").textContent = productHistoryOnly ? "Product catalog history" : "Item history";
+    $("#item-history-view .welcome-copy").textContent = productHistoryOnly
+      ? "Review catalog edits and stock adjustments for each product."
+      : "Review transfers, returned tiles, quantity adjustments, and catalog edits for each item.";
+    $("#item-history-empty strong").textContent = productHistoryOnly
+      ? "No product catalog history yet"
+      : "No item history yet";
+    $("#item-history-empty span:last-child").textContent = productHistoryOnly
+      ? "Catalog edits and stock adjustments will appear here."
+      : "Saved transfer items will appear here.";
     const rows = entries.map((entry) => {
       const row = document.createElement("tr");
       if (entry.warehouseTransfer) row.classList.add("warehouse-transfer-row");
@@ -11151,6 +11186,7 @@
     renderWorkspaceLocation();
     renderUnassignedOrders();
     const isDriver = cloudDeployment && cloudRole === "driver";
+    const isStaff = cloudDeployment && cloudRole === "staff";
     const canManageUsers = cloudDeployment && cloudRole === "owner";
     const canViewMessages = cloudDeployment && Boolean(cloudUser);
     const canViewDriverOrderTotals = cloudDeployment && cloudRole === "owner";
@@ -11163,7 +11199,8 @@
       const viewName = link.dataset.view;
       link.hidden = isDriver
         ? !["drivers", "messages"].includes(viewName)
-        : (viewName === "users" && !canManageUsers)
+        : (isStaff && STAFF_RESTRICTED_VIEWS.has(viewName))
+          || (viewName === "users" && !canManageUsers)
           || (viewName === "messages" && !canViewMessages);
     });
     $("#users-view").hidden = !canManageUsers;

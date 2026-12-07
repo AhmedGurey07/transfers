@@ -240,6 +240,13 @@ set location_id = public.location_id_from_branch(coalesce(data->>'branch', data-
 where location_id is null;
 create index if not exists orders_location_id_id_idx
   on public.orders (location_id, id);
+create index if not exists orders_location_driver_phone_digits_idx
+  on public.orders (
+    location_id,
+    (regexp_replace(coalesce(data->>'driverPhone', ''), '[^0-9]', '', 'g'))
+  );
+create index if not exists orders_location_driver_name_idx
+  on public.orders (location_id, lower(btrim(coalesce(data->>'driver', ''))));
 
 update public.returned_tile_records
 set location_id = public.location_id_from_branch(
@@ -659,6 +666,24 @@ as $$
     and role = 'driver'
 $$;
 
+create or replace function public.current_workspace_driver_name()
+returns text
+language sql
+stable
+security definer
+set search_path = public, pg_temp
+as $$
+  select driver.name
+  from public.workspace_user_roles as user_role
+  join public.drivers as driver
+    on regexp_replace(coalesce(driver.phone, ''), '[^0-9]', '', 'g')
+      = regexp_replace(coalesce(user_role.driver_key, ''), '[^0-9]', '', 'g')
+  where user_role.user_id = auth.uid()
+    and user_role.role = 'driver'
+    and driver.location_id is null
+  limit 1
+$$;
+
 create or replace function public.current_workspace_location_id()
 returns text
 language sql
@@ -689,10 +714,12 @@ $$;
 
 revoke all on function public.current_workspace_role() from public, anon, authenticated;
 revoke all on function public.current_workspace_driver_key() from public, anon, authenticated;
+revoke all on function public.current_workspace_driver_name() from public, anon, authenticated;
 revoke all on function public.current_workspace_location_id() from public, anon, authenticated;
 revoke all on function public.can_access_workspace_location(text) from public, anon, authenticated;
 grant execute on function public.current_workspace_role() to authenticated;
 grant execute on function public.current_workspace_driver_key() to authenticated;
+grant execute on function public.current_workspace_driver_name() to authenticated;
 grant execute on function public.current_workspace_location_id() to authenticated;
 grant execute on function public.can_access_workspace_location(text) to authenticated;
 
@@ -1048,22 +1075,17 @@ create policy "Drivers can read assigned orders"
     (select public.current_workspace_role()) = 'driver'
     and (select public.current_workspace_driver_key()) is not null
     and location_id = (select public.current_workspace_location_id())
-    and exists (
-      select 1
-      from public.drivers linked_driver
-      where regexp_replace(coalesce(linked_driver.phone, ''), '[^0-9]', '', 'g')
-        = regexp_replace((select public.current_workspace_driver_key()), '[^0-9]', '', 'g')
-        and (
-          (
-            regexp_replace(coalesce(data->>'driverPhone', ''), '[^0-9]', '', 'g') <> ''
-            and regexp_replace(coalesce(data->>'driverPhone', ''), '[^0-9]', '', 'g')
-              = regexp_replace(linked_driver.phone, '[^0-9]', '', 'g')
-          )
-          or (
-            btrim(coalesce(data->>'driver', '')) <> ''
-            and lower(btrim(data->>'driver')) = lower(btrim(linked_driver.name))
-          )
-        )
+    and (
+      (
+        regexp_replace(coalesce(data->>'driverPhone', ''), '[^0-9]', '', 'g') <> ''
+        and regexp_replace(coalesce(data->>'driverPhone', ''), '[^0-9]', '', 'g')
+          = regexp_replace((select public.current_workspace_driver_key()), '[^0-9]', '', 'g')
+      )
+      or (
+        btrim(coalesce(data->>'driver', '')) <> ''
+        and lower(btrim(data->>'driver'))
+          = lower(btrim((select public.current_workspace_driver_name())))
+      )
     )
   );
 

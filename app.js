@@ -24,13 +24,143 @@
     { id: "elec-store", name: "ELEC Store", type: "store" }
   ];
   const WORKSPACE_LOCATION_NAMES = new Map(WORKSPACE_LOCATIONS.map(({ id, name }) => [id, name]));
-  const STAFF_RESTRICTED_VIEWS = new Set([
-    "history",
-    "notifications",
-    "reports",
-    "product-uploads",
-    "drivers"
+  const WORKSPACE_PERMISSION_GROUPS = [
+    {
+      label: "Pages",
+      permissions: [
+        ["overview.view", "View Overview"],
+        ["orders.view", "View all orders"],
+        ["activity.view", "View user activity log"],
+        ["notifications.view", "View notifications"],
+        ["messages.view", "View messages"],
+        ["reports.view", "View reports"],
+        ["transfer-history.view", "View transfer history"],
+        ["item-history.view", "View item history"],
+        ["catalog-uploads.view", "View Excel upload history"],
+        ["returns.view", "View returned tiles"],
+        ["orders.create", "Create orders"],
+        ["drivers.directory.view", "View saved drivers"],
+        ["drivers.assigned.view", "View linked driver's deliveries"],
+        ["catalog.view", "View product catalog"]
+      ]
+    },
+    {
+      label: "Actions",
+      permissions: [
+        ["orders.manage", "Edit and cancel orders"],
+        ["approvals.review", "Review approval requests"],
+        ["returns.manage", "Add, edit, and import returned tiles"],
+        ["drivers.directory.add", "Add saved drivers"],
+        ["drivers.delivery.manage", "Mark driver transfers delivered"],
+        ["drivers.delivery.update", "Update linked driver's delivery progress"],
+        ["catalog.stock.manage", "Adjust catalog stock"],
+        ["catalog.products.manage", "Add, edit, and delete catalog products"],
+        ["catalog.import", "Upload or replace catalog data"],
+        ["workspace.export", "Export workspace data and backups"],
+        ["workspace.import", "Restore workspace backups"]
+      ]
+    },
+    {
+      label: "Full Admin-only",
+      permissions: [
+        ["users.manage", "Manage workspace users"],
+        ["permissions.manage", "Manage user permissions"],
+        ["workspace.location.switch", "Switch between all locations"],
+        ["messages.send", "Send workspace messages"],
+        ["drivers.report.all", "View all-branch driver totals"]
+      ]
+    }
+  ];
+  const WORKSPACE_PERMISSION_KEYS = WORKSPACE_PERMISSION_GROUPS.flatMap((group) =>
+    group.permissions.map(([key]) => key)
+  );
+  const OWNER_ONLY_PERMISSION_KEYS = new Set([
+    "users.manage",
+    "permissions.manage",
+    "workspace.location.switch",
+    "messages.send",
+    "drivers.report.all"
   ]);
+  const DRIVER_PERMISSION_LIMITS = new Set([
+    "messages.view",
+    "drivers.assigned.view",
+    "drivers.delivery.update"
+  ]);
+  const ROLE_DEFAULT_PERMISSIONS = {
+    admin: WORKSPACE_PERMISSION_KEYS.filter((key) =>
+      !OWNER_ONLY_PERMISSION_KEYS.has(key)
+      && !["drivers.assigned.view", "drivers.delivery.update"].includes(key)
+    ),
+    staff: [
+      "overview.view",
+      "orders.view",
+      "messages.view",
+      "transfer-history.view",
+      "item-history.view",
+      "returns.view",
+      "orders.create",
+      "catalog.view",
+      "orders.manage",
+      "returns.manage",
+      "catalog.stock.manage"
+    ],
+    driver: [
+      "drivers.assigned.view",
+      "drivers.delivery.update",
+      "messages.view"
+    ]
+  };
+  function workspacePermissionAllowedForRole(role, key) {
+    if (!WORKSPACE_PERMISSION_KEYS.includes(key) || OWNER_ONLY_PERMISSION_KEYS.has(key)) return false;
+    if (role === "driver") return DRIVER_PERMISSION_LIMITS.has(key);
+    return ["admin", "staff"].includes(role)
+      && !["drivers.assigned.view", "drivers.delivery.update"].includes(key);
+  }
+  function workspacePermissionsForRole(role, permissions = null) {
+    if (role === "owner") return [...WORKSPACE_PERMISSION_KEYS];
+    const selected = Array.isArray(permissions) ? permissions : ROLE_DEFAULT_PERMISSIONS[role] || [];
+    return [...new Set(selected.filter((key) => workspacePermissionAllowedForRole(role, key)))];
+  }
+  function hasWorkspacePermission(key) {
+    if (!cloudDeployment) return true;
+    if (cloudRole === "owner") return true;
+    return activeWorkspacePermissions.includes(key);
+  }
+  function requiredWorkspacePermissionForView(name) {
+    if (name === "drivers") {
+      return cloudRole === "driver" ? "drivers.assigned.view" : "drivers.directory.view";
+    }
+    if (name === "new-order") return editingId ? "orders.manage" : "orders.create";
+    if (name === "print-preview") {
+      return ["orders.view", "orders.create", "orders.manage"].some(hasWorkspacePermission)
+        ? ""
+        : "orders.view";
+    }
+    return ({
+      overview: "overview.view",
+      orders: "orders.view",
+      history: "activity.view",
+      notifications: "notifications.view",
+      messages: "messages.view",
+      reports: "reports.view",
+      "transfer-history": "transfer-history.view",
+      "item-history": "item-history.view",
+      "product-uploads": "catalog-uploads.view",
+      "returned-tiles": "returns.view",
+      catalog: "catalog.view",
+      users: "users.manage"
+    })[name] || "";
+  }
+  function firstAccessibleWorkspaceView() {
+    return [
+      "overview", "orders", "new-order", "catalog", "returned-tiles", "drivers",
+      "history", "notifications", "transfer-history", "item-history", "product-uploads",
+      "reports", "messages", "profile"
+    ].find((name) => {
+      const permission = requiredWorkspacePermissionForView(name);
+      return !permission || hasWorkspacePermission(permission);
+    }) || "profile";
+  }
   const LEGACY_BRANCH_LOCATION_ALIASES = new Map([
     ["warehouse200", "warehouse-200"],
     ["warehouse200k", "warehouse-200"],
@@ -211,6 +341,7 @@
   let supabaseClient = null;
   let cloudUser = null;
   let cloudRole = "staff";
+  let activeWorkspacePermissions = [];
   let cloudDriverKey = "";
   let driverDeliveryRankRequest = 0;
   let cloudLocationId = "";
@@ -644,9 +775,10 @@
         window.addEventListener("scroll", closeOnViewportChange, true);
         window.addEventListener("resize", closeOnViewportChange);
       });
-      if (!cloudDeployment || ["owner", "admin"].includes(cloudRole)) actionButtons.append(edit);
-      actionButtons.append(add, history);
-      if (!cloudDeployment || ["owner", "admin"].includes(cloudRole)) actionButtons.append(deleteProduct);
+      if (!cloudDeployment || hasWorkspacePermission("catalog.products.manage")) actionButtons.append(edit);
+      if (!cloudDeployment || hasWorkspacePermission("catalog.stock.manage")) actionButtons.append(add);
+      actionButtons.append(history);
+      if (!cloudDeployment || hasWorkspacePermission("catalog.products.manage")) actionButtons.append(deleteProduct);
       actions.append(actionButtons);
       actions.append(expand);
       row.append(product, quantity, qtyItem, taken, rQuantity, uomN, unit, status, reserved, available, actions);
@@ -711,8 +843,8 @@
   }
 
   async function deleteCatalogProduct(index) {
-    if (cloudDeployment && !["owner", "admin"].includes(cloudRole)) {
-      showToast("Only workspace admins can delete catalog products.");
+    if (cloudDeployment && !hasWorkspacePermission("catalog.products.manage")) {
+      showToast("You do not have permission to delete catalog products.");
       return;
     }
     if (!cloudUser || !supabaseClient) {
@@ -1140,6 +1272,10 @@
   }
 
   function beginCatalogEdit(index) {
+    if (cloudDeployment && !hasWorkspacePermission("catalog.products.manage")) {
+      showToast("You do not have permission to manage catalog products.");
+      return;
+    }
     const item = productCatalog[index];
     if (!item) return;
     editingCatalogIndex = index;
@@ -1160,6 +1296,10 @@
   }
 
   function beginCatalogAdd() {
+    if (cloudDeployment && !hasWorkspacePermission("catalog.products.manage")) {
+      showToast("You do not have permission to manage catalog products.");
+      return;
+    }
     editingCatalogIndex = -1;
     $("#catalog-upload-products").hidden = false;
     $("#catalog-edit-title").textContent = "Add catalog product";
@@ -1204,8 +1344,8 @@
   async function saveCatalogEdit(event) {
     event.preventDefault();
     if (!$("#catalog-edit-form").reportValidity()) return;
-    if (cloudDeployment && cloudRole === "staff") {
-      $("#catalog-edit-status").textContent = "Staff must request admin approval for catalog stock changes.";
+    if (cloudDeployment && !hasWorkspacePermission("catalog.products.manage")) {
+      $("#catalog-edit-status").textContent = "You do not have permission to manage catalog products.";
       $("#catalog-edit-status").classList.add("error");
       return;
     }
@@ -1294,6 +1434,10 @@
   }
 
   function beginCatalogAdjustment(index, direction) {
+    if (cloudDeployment && !hasWorkspacePermission("catalog.stock.manage")) {
+      showToast("You do not have permission to adjust catalog stock.");
+      return;
+    }
     const item = productCatalog[index];
     if (!item) return;
     adjustingCatalogIndex = index;
@@ -1346,6 +1490,11 @@
   async function saveCatalogAdjustment(event) {
     event.preventDefault();
     if (adjustingCatalogIndex < 0 || !$("#catalog-adjust-form").reportValidity()) return;
+    if (cloudDeployment && !hasWorkspacePermission("catalog.stock.manage")) {
+      $("#catalog-adjust-status").textContent = "You do not have permission to adjust catalog stock.";
+      $("#catalog-adjust-status").classList.add("error");
+      return;
+    }
     if (!cloudUser || !supabaseClient) {
       $("#catalog-adjust-status").textContent = "Sign in to save quantity adjustments.";
       $("#catalog-adjust-status").classList.add("error");
@@ -1491,7 +1640,10 @@
     renderReturnedTileSuggestions();
     const status = $("#returned-tile-status");
     const unavailable = Boolean(returnedTilesSetupError);
-    $("#save-returned-tile").disabled = unavailable;
+    const canManageReturns = !cloudDeployment || hasWorkspacePermission("returns.manage");
+    $("#returned-tile-form").hidden = !canManageReturns;
+    $("#import-returned-tiles").hidden = !canManageReturns;
+    $("#save-returned-tile").disabled = unavailable || !canManageReturns;
     $("#import-returned-tiles").disabled = unavailable;
     if (unavailable) {
       status.textContent = returnedTilesSetupError;
@@ -1532,16 +1684,18 @@
         || Number(right.createdAt || 0) - Number(left.createdAt || 0));
     const rows = entries.map((entry) => {
       const row = document.createElement("tr");
-      row.classList.add("clickable-returned-tile-row");
-      row.tabIndex = 0;
-      row.setAttribute("role", "button");
-      row.setAttribute("aria-label", `Edit returned tile ${entry.product} returned from ${entry.returnedFrom}`);
-      row.addEventListener("click", () => beginReturnedTileEdit(entry.id));
-      row.addEventListener("keydown", (event) => {
-        if (event.target !== row || !["Enter", " "].includes(event.key)) return;
-        event.preventDefault();
-        beginReturnedTileEdit(entry.id);
-      });
+      if (canManageReturns) {
+        row.classList.add("clickable-returned-tile-row");
+        row.tabIndex = 0;
+        row.setAttribute("role", "button");
+        row.setAttribute("aria-label", `Edit returned tile ${entry.product} returned from ${entry.returnedFrom}`);
+        row.addEventListener("click", () => beginReturnedTileEdit(entry.id));
+        row.addEventListener("keydown", (event) => {
+          if (event.target !== row || !["Enter", " "].includes(event.key)) return;
+          event.preventDefault();
+          beginReturnedTileEdit(entry.id);
+        });
+      }
       valuesForEntry(entry).forEach((value) => {
         const cell = document.createElement("td");
         cell.textContent = value;
@@ -1556,6 +1710,10 @@
   }
 
   async function exportVisibleReturnedTiles() {
+    if (cloudDeployment && !hasWorkspacePermission("workspace.export")) {
+      showToast("You do not have permission to export workspace data.");
+      return;
+    }
     const table = $(".returned-tiles-table");
     const rows = [...$("#returned-tiles").rows];
     if (!rows.length) {
@@ -1574,6 +1732,10 @@
   }
 
   function beginReturnedTileEdit(id) {
+    if (cloudDeployment && !hasWorkspacePermission("returns.manage")) {
+      showToast("You do not have permission to manage returned tiles.");
+      return;
+    }
     const entry = returnedTiles.find((candidate) => candidate.id === id);
     if (!entry) return;
     editingReturnedTileId = id;
@@ -1619,6 +1781,11 @@
     event.preventDefault();
     const form = $("#returned-tile-form");
     const status = $("#returned-tile-status");
+    if (cloudDeployment && !hasWorkspacePermission("returns.manage")) {
+      status.textContent = "You do not have permission to manage returned tiles.";
+      status.classList.add("error");
+      return;
+    }
     if (offlineReadOnly) {
       status.textContent = "Offline access is read-only. Reconnect and reload before making changes.";
       status.classList.add("error");
@@ -1863,6 +2030,9 @@
     status.classList.remove("error");
     try {
       if (offlineReadOnly) throw new Error("Offline access is read-only. Reconnect and reload before making changes.");
+      if (cloudDeployment && !hasWorkspacePermission("returns.manage")) {
+        throw new Error("You do not have permission to import returned-tile history.");
+      }
       if (!file) return;
       if (!cloudUser || !supabaseClient) throw new Error("Sign in before importing returned-tile history.");
       if (returnedTilesSetupError) throw new Error(returnedTilesSetupError);
@@ -1998,6 +2168,7 @@
         user_metadata: cloudUser.user_metadata || {}
       },
       role: cloudRole,
+      permissions: activeWorkspacePermissions,
       driverKey: cloudDriverKey,
       orders,
       drivers,
@@ -2242,6 +2413,10 @@
   }
 
   async function exportCatalogToExcel() {
+    if (cloudDeployment && !hasWorkspacePermission("workspace.export")) {
+      showToast("You do not have permission to export workspace data.");
+      return;
+    }
     const headers = ["PRODUCT / DESCRIPTION", "QUANTITY", "Q/ITEM", "TAKEN", "R/QUANTITY", "UOM/N", "UOM", "STS", "RESERVED", "AVAILABLE"];
     const reservationIndex = getCatalogReservationIndex();
     const rows = getFilteredCatalogRows().map((item) => [
@@ -2534,8 +2709,8 @@
       status.classList.add("error");
       return;
     }
-    if (!cloudUser || !supabaseClient || !["owner", "admin"].includes(cloudRole)) {
-      status.textContent = "Sign in as an owner or admin before uploading products.";
+    if (!cloudUser || !supabaseClient || !hasWorkspacePermission("catalog.import")) {
+      status.textContent = "Your account does not have permission to upload products.";
       status.classList.add("error");
       return;
     }
@@ -2622,8 +2797,8 @@
     if (!file) return;
     const fileApp = location.protocol === "file:";
     const localServer = fileApp || location.protocol === "http:" && ["127.0.0.1", "localhost"].includes(location.hostname);
-    if (!cloudUser || !supabaseClient || !["owner", "admin"].includes(cloudRole)) {
-      setSyncStatus("Sign in as an owner or admin before uploading a catalog.", true);
+    if (!cloudUser || !supabaseClient || !hasWorkspacePermission("catalog.import")) {
+      setSyncStatus("Your account does not have permission to upload a catalog.", true);
       return;
     }
     if (file.size > 25 * 1024 * 1024) {
@@ -2682,6 +2857,7 @@
   function applyOfflineSnapshot(snapshot, reconnecting = false, readOnly = true) {
     cloudUser = snapshot.user;
     cloudRole = snapshot.role;
+    activeWorkspacePermissions = workspacePermissionsForRole(cloudRole, snapshot.permissions);
     resetOwnerDriverOrderSummaries();
     cloudDriverKey = snapshot.driverKey || "";
     cloudLocationId = snapshot.locationId;
@@ -3039,6 +3215,7 @@
 
   async function loadCloudData(importLocalData, { render = true, saveSnapshot = true } = {}) {
     const isOwner = cloudRole === "owner";
+    importLocalData = importLocalData && hasWorkspacePermission("orders.create");
     let localOrdersForImport = importLocalData ? loadOrders() : [];
     if (importLocalData && isOwner && activeLocationId === DEFAULT_LOCATION_ID) {
       const legacyOrders = loadOrders(localStorage.getItem(STORAGE_KEY) || "[]");
@@ -3090,32 +3267,59 @@
           }
         });
     }
-    const orderQuery = fetchPagedOrderRows("id,data,location_id", {
-      locationId: activeLocationId,
-      includeUnassigned: isOwner
-    });
-    const driverQuery = supabaseClient.from("drivers")
-      .select("driver_key,name,phone,location_id")
-      .order("name");
-    const returnQuery = supabaseClient.from("returned_tile_records")
-      .select("id,data,location_id")
-      .eq("location_id", activeLocationId)
-      .order("id");
+    const canReadOrders = [
+      "overview.view", "orders.view", "orders.create", "orders.manage", "approvals.review",
+      "activity.view", "reports.view", "transfer-history.view", "item-history.view",
+      "notifications.view", "catalog-uploads.view", "drivers.directory.view",
+      "drivers.assigned.view", "drivers.delivery.manage", "workspace.export"
+    ].some(hasWorkspacePermission);
+    const canReadDrivers = hasWorkspacePermission("drivers.directory.view")
+      || hasWorkspacePermission("drivers.directory.add")
+      || hasWorkspacePermission("orders.create")
+      || hasWorkspacePermission("workspace.export");
+    const canReadReturns = [
+      "returns.view", "returns.manage", "item-history.view", "workspace.export"
+    ].some(hasWorkspacePermission);
+    const canReadCatalog = [
+      "catalog.view", "catalog.stock.manage", "catalog.products.manage",
+      "catalog.import", "orders.create", "orders.manage", "approvals.review",
+      "overview.view", "item-history.view", "workspace.export"
+    ].some(hasWorkspacePermission);
+    const emptyResult = { data: [], error: null };
+    const orderQuery = canReadOrders
+      ? fetchPagedOrderRows("id,data,location_id", {
+        locationId: activeLocationId,
+        includeUnassigned: isOwner
+      })
+      : Promise.resolve(emptyResult);
+    const driverQuery = canReadDrivers
+      ? supabaseClient.from("drivers")
+        .select("driver_key,name,phone,location_id")
+        .order("name")
+      : Promise.resolve(emptyResult);
+    const returnQuery = canReadReturns
+      ? supabaseClient.from("returned_tile_records")
+        .select("id,data,location_id")
+        .eq("location_id", activeLocationId)
+        .order("id")
+      : Promise.resolve(emptyResult);
     const onlineOrdersQuery = importLocalData && isOwner && localOrdersForImport.length
       ? fetchPagedOrderRows("id,location_id,transfer_id:data->>transferId")
       : Promise.resolve({ data: null, error: null });
     const [orderResult, driverResult, catalogResult, returnResult, onlineOrdersResult] = await Promise.all([
       orderQuery,
       driverQuery,
-      supabaseClient.from("workspace_catalog").select("data")
-        .eq("catalog_key", "default").eq("location_id", activeLocationId).maybeSingle(),
+      canReadCatalog
+        ? supabaseClient.from("workspace_catalog").select("data")
+          .eq("catalog_key", "default").eq("location_id", activeLocationId).maybeSingle()
+        : Promise.resolve({ data: null, error: null }),
       returnQuery,
       onlineOrdersQuery
     ]);
     if (orderResult.error) {
       if (orderResult.error.code === "57014"
         || /statement timeout|canceling statement/i.test(orderResult.error.message || "")) {
-        throw new Error("Supabase timed out loading orders. Ask the project owner to run supabase/migrations/20261206_workspace_order_rls_performance.sql in the Supabase SQL Editor, then try again.");
+        throw new Error("Supabase timed out loading orders. Ask the Full Admin to run supabase/migrations/20261206_workspace_order_rls_performance.sql in the Supabase SQL Editor, then try again.");
       }
       throw orderResult.error;
     }
@@ -3148,10 +3352,12 @@
           updated_at: new Date().toISOString()
         }];
       });
-      for (let offset = 0; offset < branchUpdates.length; offset += 500) {
-        const { error } = await supabaseClient.from("returned_tile_records")
-          .upsert(branchUpdates.slice(offset, offset + 500), { onConflict: "id" });
-        if (error) throw new Error(`Could not normalize existing returned-tile branch names: ${error.message}`);
+      if (hasWorkspacePermission("returns.manage")) {
+        for (let offset = 0; offset < branchUpdates.length; offset += 500) {
+          const { error } = await supabaseClient.from("returned_tile_records")
+            .upsert(branchUpdates.slice(offset, offset + 500), { onConflict: "id" });
+          if (error) throw new Error(`Could not normalize existing returned-tile branch names: ${error.message}`);
+        }
       }
     }
     if (catalogResult.data?.data && catalogHasWorkbookColumns(catalogResult.data.data)) {
@@ -3221,7 +3427,7 @@
       name,
       phone
     }));
-    if (importLocalData) {
+    if (importLocalData && hasWorkspacePermission("drivers.directory.add")) {
       const knownDrivers = new Set(driverData.map((driver) => driverPhoneDigits(driver.phone)));
       const localDrivers = normalizeLocalDrivers(loadDrivers(), loadOrders(orderData));
       if (isOwner && activeLocationId === DEFAULT_LOCATION_ID) {
@@ -3286,6 +3492,14 @@
 
   async function loadDriverCloudData() {
     if (!cloudDriverKey) throw new Error("This driver account has no linked saved driver.");
+    if (!hasWorkspacePermission("drivers.assigned.view")) {
+      orders = [];
+      drivers = [];
+      returnedTiles = [];
+      returnedTilesSetupError = "";
+      catalogApprovals = [];
+      return;
+    }
     const [orderResult, driverResult] = await Promise.all([
       supabaseClient.from("orders").select("id,data,location_id")
         .eq("location_id", activeLocationId).order("id"),
@@ -3415,7 +3629,7 @@
       position.classList.remove("is-loading", "is-empty");
       position.classList.add("is-error");
       position.textContent = "Unavailable";
-      congratulations.textContent = "Ask the workspace owner to check the driver ranking setup.";
+      congratulations.textContent = "Ask the Full Admin to check the driver ranking setup.";
     }
   }
 
@@ -3664,8 +3878,134 @@
     renderManagedUserDriverOptions();
     $("#managed-user-driver-field").hidden = true;
     $("#managed-user-driver").required = false;
-    $("#user-role-help").textContent = "Admin, staff, and driver accounts are assigned to one branch. Branch admins can manage branch data but not users; the owner can access all branches and manage users.";
+    $("#user-role-help").textContent = "Admin, staff, and driver accounts are assigned to one branch. Branch admins can manage branch data but not users; the Full Admin can access all branches and manage users.";
     setUsersStatus("");
+  }
+
+  function renderWorkspacePermissionOptions(user) {
+    const role = $("#workspace-permission-role").value;
+    const options = $("#workspace-permission-options");
+    const saveButton = $("#save-workspace-permissions");
+    const resetButton = $("#reset-workspace-permissions");
+    options.replaceChildren();
+    if (!user || user.role === "owner") {
+      const empty = document.createElement("p");
+      empty.className = "auth-copy";
+      empty.textContent = "Choose a user to edit permissions.";
+      options.append(empty);
+      saveButton.disabled = true;
+      resetButton.disabled = true;
+      return;
+    }
+
+    const selected = new Set(workspacePermissionsForRole(user.role, user.permissions));
+    WORKSPACE_PERMISSION_GROUPS.forEach((group) => {
+      const section = document.createElement("section");
+      section.className = "workspace-permission-group";
+      const heading = document.createElement("h4");
+      heading.textContent = group.label;
+      const list = document.createElement("div");
+      list.className = "workspace-permission-list";
+      group.permissions.forEach(([key, label]) => {
+        const option = document.createElement("label");
+        option.className = "workspace-permission-option";
+        const checkbox = document.createElement("input");
+        checkbox.type = "checkbox";
+        checkbox.value = key;
+        checkbox.checked = selected.has(key);
+        checkbox.disabled = !workspacePermissionAllowedForRole(role, key);
+        if (OWNER_ONLY_PERMISSION_KEYS.has(key)) {
+          checkbox.title = "This permission is reserved for the Full Admin account.";
+        } else if (checkbox.disabled) {
+          checkbox.title = "This permission is outside the account's role and data limits.";
+        }
+        const text = document.createElement("span");
+        text.textContent = label;
+        option.append(checkbox, text);
+        list.append(option);
+      });
+      section.append(heading, list);
+      options.append(section);
+    });
+    saveButton.disabled = offlineReadOnly;
+    resetButton.disabled = offlineReadOnly;
+    $("#workspace-permission-status").textContent = "";
+    $("#workspace-permission-status").classList.remove("error");
+  }
+
+  function renderWorkspacePermissionSelectors() {
+    const roleSelect = $("#workspace-permission-role");
+    const userSelect = $("#workspace-permission-user");
+    const previousUserId = userSelect.value;
+    const role = roleSelect.value;
+    const users = workspaceUsers.filter((user) => user.role === role && user.role !== "owner");
+    userSelect.replaceChildren(new Option("Choose a user", ""));
+    users.forEach((user) => {
+      const option = new Option(`${user.name || user.email}${user.active ? "" : " (Inactive)"}`, user.id);
+      userSelect.append(option);
+    });
+    userSelect.value = users.some((user) => user.id === previousUserId) ? previousUserId : "";
+    userSelect.disabled = users.length === 0;
+    if (!users.length) {
+      const empty = document.createElement("p");
+      empty.className = "auth-copy";
+      empty.textContent = `No ${role} accounts are available.`;
+      $("#workspace-permission-options").replaceChildren(empty);
+      $("#save-workspace-permissions").disabled = true;
+      $("#reset-workspace-permissions").disabled = true;
+      return;
+    }
+    renderWorkspacePermissionOptions(users.find((user) => user.id === userSelect.value));
+  }
+
+  async function saveWorkspacePermissions(useRoleDefaults = false) {
+    const role = $("#workspace-permission-role").value;
+    const userId = $("#workspace-permission-user").value;
+    const target = workspaceUsers.find((user) => user.id === userId && user.role === role);
+    const status = $("#workspace-permission-status");
+    if (!target || target.role === "owner") {
+      status.textContent = "Choose an Admin, Staff, or Driver account.";
+      status.classList.add("error");
+      return;
+    }
+    if (offlineReadOnly || cloudRole !== "owner") {
+      status.textContent = offlineReadOnly
+        ? "Reconnect and reload before changing permissions."
+        : "Only the Full Admin can change permissions.";
+      status.classList.add("error");
+      return;
+    }
+
+    const permissions = useRoleDefaults
+      ? null
+      : $$("#workspace-permission-options input[type=\"checkbox\"]")
+        .filter((checkbox) => !checkbox.disabled && checkbox.checked)
+        .map((checkbox) => checkbox.value);
+    const saveButton = $("#save-workspace-permissions");
+    const resetButton = $("#reset-workspace-permissions");
+    saveButton.disabled = true;
+    resetButton.disabled = true;
+    status.classList.remove("error");
+    status.textContent = "Saving permissions…";
+    try {
+      await invokeUserManagement({
+        action: "set-permissions",
+        userId: target.id,
+        permissions
+      });
+      target.permissions = permissions;
+      renderWorkspaceUsers();
+      status.textContent = useRoleDefaults
+        ? `Restored ${role} role defaults.`
+        : "Permissions saved. The user must reload to receive newly granted access.";
+    } catch (error) {
+      console.error("Could not save workspace permissions.", error);
+      status.textContent = error.message || "Could not save permissions.";
+      status.classList.add("error");
+    } finally {
+      saveButton.disabled = offlineReadOnly;
+      resetButton.disabled = offlineReadOnly;
+    }
   }
 
   function renderWorkspaceUsers() {
@@ -3692,7 +4032,7 @@
       const values = [
         user.name || "—",
         user.email || "—",
-        user.role.charAt(0).toUpperCase() + user.role.slice(1),
+        user.role === "owner" ? "Full Admin" : user.role.charAt(0).toUpperCase() + user.role.slice(1),
         user.role === "owner"
           ? "All locations"
           : user.locationName || locationName(user.locationId),
@@ -3729,6 +4069,7 @@
     });
     labelTableRows(body);
     updateMessageRecipientControls();
+    renderWorkspacePermissionSelectors();
   }
 
   function updateMessageRecipientControls() {
@@ -3756,7 +4097,7 @@
     if (offlineReadOnly || cloudRole !== "owner") {
       status.textContent = offlineReadOnly
         ? "Reconnect to send a message."
-        : "Only the workspace owner can send messages.";
+        : "Only the Full Admin can send messages.";
       status.classList.add("error");
       return;
     }
@@ -3811,7 +4152,7 @@
       return;
     }
     if (cloudRole !== "owner") {
-      setUsersStatus("Only the workspace owner can manage users.", true);
+      setUsersStatus("Only the Full Admin can manage users.", true);
       return;
     }
     $("#users-refresh").disabled = true;
@@ -3912,7 +4253,7 @@
 
   function editWorkspaceUser(user) {
     if (cloudRole !== "owner") {
-      setUsersStatus("Only the workspace owner can manage users.", true);
+      setUsersStatus("Only the Full Admin can manage users.", true);
       return;
     }
     $("#managed-user-id").value = user.id;
@@ -3930,16 +4271,16 @@
     $("#user-role-help").textContent = user.role === "driver"
       ? "This account is limited to the assigned branch and can view only the linked driver's orders."
       : user.role === "admin"
-        ? "This admin can manage data only in the assigned branch. Only the owner can manage users."
+        ? "This admin can manage data only in the assigned branch. Only the Full Admin can manage users."
         : user.role === "owner"
-          ? "The owner can access all branches and manage users."
+          ? "The Full Admin can access all branches and manage users."
           : "This staff account can access only the assigned branch.";
     $("#managed-user-password-fields").hidden = true;
     $("#managed-user-password").required = false;
     $("#managed-user-password-confirm").required = false;
     $("#user-form-title").textContent = "Edit user";
     $("#user-form-help").textContent = user.role === "owner"
-      ? "The owner role cannot be changed."
+      ? "The Full Admin role cannot be changed."
       : "Changing an email address may require confirmation from the new address.";
     $("#save-managed-user").textContent = "Save user";
     $("#cancel-user-edit").hidden = false;
@@ -3966,7 +4307,7 @@
       return;
     }
     if (cloudRole !== "owner") {
-      setUsersStatus("Only the workspace owner can manage users.", true);
+      setUsersStatus("Only the Full Admin can manage users.", true);
       return;
     }
     const submit = $("#save-managed-user");
@@ -4033,8 +4374,8 @@
   }
 
   function exportWorkspaceBackup() {
-    if (cloudDeployment && (!cloudUser || !["owner", "admin"].includes(cloudRole))) {
-      showToast("Only workspace admins can export a full backup.");
+    if (cloudDeployment && (!cloudUser || !hasWorkspacePermission("workspace.export"))) {
+      showToast("You do not have permission to export a full backup.");
       return;
     }
     const backup = {
@@ -4057,8 +4398,8 @@
     status.classList.remove("error");
     try {
       if (offlineReadOnly) throw new Error("Offline access is read-only. Reconnect and reload before restoring a backup.");
-      if (!cloudDeployment || !cloudUser || !["owner", "admin"].includes(cloudRole)) {
-        throw new Error("Only signed-in workspace admins can restore a backup.");
+      if (!cloudDeployment || !cloudUser || !hasWorkspacePermission("workspace.import")) {
+        throw new Error("You do not have permission to restore a backup.");
       }
       if (file.size > 25 * 1024 * 1024) throw new Error("The backup file is larger than the 25 MB import limit.");
       const backup = JSON.parse(await file.text());
@@ -4206,22 +4547,23 @@
       if (!cachedPreviewShown) setAuthStatus("Loading your online orders…");
       try {
         const roleResult = await supabaseClient.from("workspace_user_roles")
-          .select("role,driver_key,location_id").eq("user_id", user.id).maybeSingle();
+          .select("role,driver_key,location_id,permissions").eq("user_id", user.id).maybeSingle();
         if (roleResult.error) {
           const missingLocationSchema = ["42703", "PGRST204"].includes(roleResult.error.code)
-            && /driver_key|location_id/i.test(roleResult.error.message);
+            && /driver_key|location_id|permissions/i.test(roleResult.error.message);
           if (missingLocationSchema) {
-            throw new Error("Location access is not configured yet. Ask the workspace owner to run the multi-location Supabase migration.");
+            throw new Error("Workspace access is not fully configured yet. Ask the Full Admin to run the required Supabase location and permissions migrations.");
           }
           throw new Error(`Could not load your workspace role: ${roleResult.error.message}`);
         }
-        if (!roleResult.data?.role) throw new Error("Your workspace account has no assigned role. Ask the workspace owner to configure it.");
+        if (!roleResult.data?.role) throw new Error("Your workspace account has no assigned role. Ask the Full Admin to configure it.");
         cloudRole = roleResult.data.role;
+        activeWorkspacePermissions = workspacePermissionsForRole(cloudRole, roleResult.data.permissions);
         cloudDriverKey = cloudRole === "driver" ? roleResult.data.driver_key || "" : "";
         cloudLocationId = roleResult.data.location_id || "";
         if (["admin", "staff", "driver"].includes(cloudRole)) {
           if (!WORKSPACE_LOCATION_NAMES.has(cloudLocationId)) {
-            throw new Error("Your account has no valid assigned location. Ask the workspace owner to assign one.");
+            throw new Error("Your account has no valid assigned location. Ask the Full Admin to assign one.");
           }
           activeLocationId = cloudLocationId;
         } else if (cloudRole === "owner") {
@@ -4231,7 +4573,7 @@
         }
         localStorage.setItem(ACTIVE_LOCATION_KEY, activeLocationId);
         if (cloudRole === "driver" && !cloudDriverKey) {
-          throw new Error("This driver account is not linked to a saved driver. Ask the workspace owner to link it.");
+          throw new Error("This driver account is not linked to a saved driver. Ask the Full Admin to link it.");
         }
         if (cloudRole === "driver") await loadDriverCloudData();
         else {
@@ -4258,6 +4600,7 @@
         offlineReadOnly = false;
         cloudUser = null;
         cloudRole = "staff";
+        activeWorkspacePermissions = [];
         ownerDriverOrderSummaries = null;
         cloudDriverKey = "";
         cloudLocationId = "";
@@ -4300,6 +4643,7 @@
     createdByUsers = [];
     createdByUsersLocationId = "";
     cloudRole = "staff";
+    activeWorkspacePermissions = [];
     ownerDriverOrderSummaries = null;
     cloudDriverKey = "";
     workspaceMessages = [];
@@ -4829,6 +5173,10 @@
       showToast("Offline access is read-only. Reconnect and reload before making changes.");
       return false;
     }
+    if (cloudDeployment && !hasWorkspacePermission("drivers.directory.add")) {
+      showToast("You do not have permission to add saved drivers.");
+      return false;
+    }
     if (cloudDeployment) {
       if (!supabaseClient || !cloudUser) {
         showToast("Sign in before saving drivers online.");
@@ -5257,7 +5605,7 @@
       : "total";
 
     $("#driver-order-totals-description").textContent = ownerDriverOrderSummaries
-      ? "All-time, non-deleted order totals by branch. Visible to the owner only."
+      ? "All-time, non-deleted order totals by branch. Visible to the Full Admin only."
       : ownerDriverOrderSummariesPromise
         ? "Loading all-branch order totals…"
         : ownerDriverOrderSummariesError
@@ -5353,7 +5701,7 @@
 
   async function exportDriverOrderTotalsExcel() {
     if (cloudRole !== "owner" || !ownerDriverOrderSummaries) {
-      showToast("Connect as the owner to export all-branch driver totals.");
+      showToast("Connect as the Full Admin to export all-branch driver totals.");
       return;
     }
     const headers = ["Driver", "Phone number", "Total orders", ...WORKSPACE_LOCATIONS.map((branch) => branch.name)];
@@ -5408,7 +5756,7 @@
   function canAdminMarkDriverTransferDelivered(order) {
     return cloudDeployment
       && !offlineReadOnly
-      && ["owner", "admin"].includes(cloudRole)
+      && hasWorkspacePermission("drivers.delivery.manage")
       && !order.deletedAt
       && Boolean(String(order.driverPhone || order.driver || "").trim())
       && !["pending", "rejected"].includes(order.approvalStatus)
@@ -5476,7 +5824,7 @@
       optionKey: `registered:${driver.phone}`,
       isUnregistered: false
     }));
-    if (!cloudDeployment || !["owner", "admin"].includes(cloudRole)) return registeredDrivers;
+    if (!cloudDeployment || !hasWorkspacePermission("drivers.directory.view")) return registeredDrivers;
 
     const unregisteredDrivers = new Map();
     orders.forEach((order) => {
@@ -5510,7 +5858,7 @@
     const selectAll = $("#shaafici-select-all-deliveries");
     const count = $("#shaafici-selected-delivery-count");
     const submit = $("#shaafici-deliver-selected");
-    const canManageDeliveries = cloudDeployment && ["owner", "admin"].includes(cloudRole);
+    const canManageDeliveries = cloudDeployment && hasWorkspacePermission("drivers.delivery.manage");
     controls.hidden = !canManageDeliveries;
     if (!canManageDeliveries) selectedDriverDeliveryOrderIds.clear();
 
@@ -5554,7 +5902,7 @@
       : "No drivers available";
     $("#shaafici-driver-options-empty span").textContent = driverOptions.length
       ? "Try a different name or phone number."
-      : ["owner", "admin"].includes(cloudRole)
+      : hasWorkspacePermission("drivers.directory.view")
         ? "No registered or unregistered assigned drivers were found."
         : "No saved drivers are available.";
 
@@ -5669,7 +6017,7 @@
     deliveryList.replaceChildren(...visibleOrders.map(({ order: listedOrder, index }) => {
       const item = document.createElement("li");
       item.className = "driver-delivery-list-row";
-      if (cloudDeployment && ["owner", "admin"].includes(cloudRole)) {
+      if (cloudDeployment && hasWorkspacePermission("drivers.delivery.manage")) {
         const selection = document.createElement("label");
         selection.className = "driver-delivery-select";
         selection.title = canAdminMarkDriverTransferDelivered(listedOrder)
@@ -5765,7 +6113,8 @@
     $("#shaafici-order-previous").disabled = selectedShaaficiOrderIndex === 0;
     $("#shaafici-order-next").disabled = selectedShaaficiOrderIndex >= driverOrders.length - 1;
     const deliveryForm = $("#shaafici-driver-delivery-form");
-    const isAssignedDriver = cloudDeployment && cloudRole === "driver";
+    const isAssignedDriver = cloudDeployment && cloudRole === "driver"
+      && hasWorkspacePermission("drivers.delivery.update");
     const orderStatus = normalizeOrderStatus(order.status);
     const canSubmitDelivery = isAssignedDriver
       && ["In progress", "Delivered"].includes(orderStatus)
@@ -5781,7 +6130,7 @@
     $("#shaafici-delivery-status").textContent = "";
     const deliveryFeedback = $("#shaafici-delivery-feedback");
     deliveryFeedback.textContent = order.deliveryConfirmationStatus === "pending"
-      ? "Delivery submitted; waiting for owner/admin approval."
+      ? "Delivery submitted; waiting for Full Admin or Admin approval."
       : order.deliveryConfirmationStatus === "rejected"
         ? "Delivery rejected. Correct the recipient details and resubmit."
         : order.deliveryConfirmationStatus === "approved"
@@ -5791,7 +6140,7 @@
             : "";
     deliveryFeedback.hidden = !deliveryFeedback.textContent;
     const recipientValue = [order.deliveredTo, order.deliveredToPhone].filter(Boolean).join(" · ");
-    const canViewRecipient = isAssignedDriver || ["owner", "admin"].includes(cloudRole);
+    const canViewRecipient = isAssignedDriver || hasWorkspacePermission("approvals.review");
     $("#shaafici-delivery-recipient-value").textContent = recipientValue;
     $("#shaafici-delivery-recipient").hidden =
       !canViewRecipient || !order.deliveryConfirmationStatus || !recipientValue;
@@ -5831,7 +6180,7 @@
     renderAllOrders();
     showToast(action === "take"
       ? "Transfer marked as taken. Submit delivery for approval when it arrives."
-      : "Delivery submitted. It will be marked delivered after owner/admin approval.");
+      : "Delivery submitted. It will be marked delivered after Full Admin or Admin approval.");
   }
 
   async function submitShaaficiDriverDelivery(event) {
@@ -5897,8 +6246,8 @@
   }
 
   async function adminDeliverDriverTransfers(orderIds) {
-    if (!cloudDeployment || offlineReadOnly || !["owner", "admin"].includes(cloudRole)) {
-      showToast("Only online owners and branch admins can mark driver transfers delivered.");
+    if (!cloudDeployment || offlineReadOnly || !hasWorkspacePermission("drivers.delivery.manage")) {
+      showToast("You do not have permission to mark driver transfers delivered.");
       return;
     }
     const uniqueIds = [...new Set(orderIds)];
@@ -6048,6 +6397,10 @@
   async function saveDriver(nameInput, phoneInput, assignToOrder = false) {
     if (offlineReadOnly) {
       showToast("Offline access is read-only. Reconnect and reload before making changes.");
+      return false;
+    }
+    if (cloudDeployment && !hasWorkspacePermission("drivers.directory.add")) {
+      showToast("You do not have permission to add saved drivers.");
       return false;
     }
     const name = nameInput.value.trim();
@@ -6266,7 +6619,7 @@
       if (error) {
         console.error("Could not allocate branch order numbers.", error);
         const migrationHelp = error.code === "55000"
-          ? " The workspace owner must sign in once to finish the order-number migration."
+          ? " The Full Admin must sign in once to finish the order-number migration."
           : /order-number migration|function .*allocate_order_numbers/i.test(error.message || "")
             ? " Apply supabase/migrations/20261205_order_number_prefixes.sql in Supabase first."
             : "";
@@ -6815,24 +7168,16 @@
   }
 
   function setView(name, { recordHistory = true, confirmUnsaved = true } = {}) {
-    if (cloudDeployment && cloudRole === "staff" && STAFF_RESTRICTED_VIEWS.has(name)) {
-      showToast("This section is not available to staff accounts.");
-      name = "overview";
-      recordHistory = false;
-      confirmUnsaved = false;
-    }
-    if (cloudDeployment && cloudRole === "driver" && !["drivers", "messages", "profile"].includes(name)) {
-      name = "drivers";
+    const requiredPermission = requiredWorkspacePermissionForView(name);
+    if (cloudDeployment && requiredPermission && !hasWorkspacePermission(requiredPermission)) {
+      showToast("You do not have permission to open this section.");
+      name = firstAccessibleWorkspaceView();
       recordHistory = false;
       confirmUnsaved = false;
     }
     if (name !== "new-order" && $("#new-order-view").classList.contains("active")
       && confirmUnsaved && !confirmDiscardUnsavedOrder()) return false;
     closeMobileNavigation();
-    if (name === "users" && cloudRole !== "owner") {
-      showToast("Only the workspace owner can manage users.");
-      name = "overview";
-    }
     if (name === "profile" && (!cloudDeployment || !cloudUser)) name = "overview";
     const activeView = $(".view.active")?.id.replace(/-view$/, "");
     if (recordHistory && activeView && activeView !== name) viewHistory.push(activeView);
@@ -8258,12 +8603,31 @@
   }
 
   function orderRow(order) {
+    const canManageOrders = hasWorkspacePermission("orders.manage");
+    const canViewOrders = hasWorkspacePermission("orders.view");
+    const canViewActivity = hasWorkspacePermission("activity.view");
     const status = normalizeOrderStatus(order.status);
     const overdue = isOrderOverdue(order);
-    const deliveryRecipientNotice = ["owner", "admin"].includes(cloudRole)
+    const deliveryRecipientNotice = hasWorkspacePermission("approvals.review")
       && ["pending", "approved", "rejected"].includes(order.deliveryConfirmationStatus)
       ? `<small class="delivery-recipient-detail">Recipient: ${escapeAttribute(order.deliveredTo || "—")} · ${escapeAttribute(order.deliveredToPhone || "—")}</small>`
       : "";
+    const statusControl = canManageOrders
+      ? `<button class="status-pill status-${statusClass(status)}" type="button" aria-label="Change status for ${escapeAttribute(order.id)}" title="Click to change status">${escapeAttribute(status)}</button>`
+      : `<span class="status-pill status-${statusClass(status)}">${escapeAttribute(status)}</span>`;
+    const orderActions = [
+      canManageOrders
+        ? `<button class="icon-button" type="button" aria-label="Edit order ${escapeAttribute(order.id)}" title="Edit order">↗</button>`
+        : canViewOrders
+          ? `<button class="icon-button" type="button" aria-label="Preview order ${escapeAttribute(order.id)}" title="Preview order">↗</button>`
+          : "",
+      canViewActivity
+        ? `<button class="order-action-button" type="button" data-action="history" aria-label="View history for ${escapeAttribute(order.id)}">History</button>`
+        : "",
+      canManageOrders
+        ? `<button class="order-action-button order-delete-button" type="button" data-action="delete" aria-label="Delete order ${escapeAttribute(order.id)}">Delete</button>`
+        : ""
+    ].join("");
     const approvalNotice = order.approvalStatus === "pending"
       ? "Awaiting order approval"
       : order.deliveryConfirmationStatus === "pending"
@@ -8274,29 +8638,34 @@
     const row = document.createElement("tr");
     row.className = "clickable-order-row";
     if (overdue) row.classList.add("order-overdue-row");
-    row.tabIndex = 0;
+    row.tabIndex = canManageOrders ? 0 : -1;
     row.setAttribute("aria-label", `Open order ${order.id}`);
     row.innerHTML = `
       <td><span class="order-number">${escapeAttribute(order.id)}</span>${order.priority ? '<span class="order-priority-badge">PRIORITY</span>' : ""}</td>
       <td class="customer-cell">${escapeAttribute(order.customer)}${overdue ? '<small class="overdue-label">OVERDUE</small>' : ""}</td>
       <td>${escapeAttribute(order.transferId || "—")}</td>
       <td>${formatOrderDate(order.date, order.createdAt)}</td>
-      <td><button class="status-pill status-${statusClass(status)}" type="button" aria-label="Change status for ${escapeAttribute(order.id)}" title="Click to change status">${escapeAttribute(status)}</button>${approvalNotice ? `<small class="approval-state">${escapeAttribute(approvalNotice)}</small>` : ""}${deliveryRecipientNotice}</td>
-      <td class="row-actions"><button class="icon-button" type="button" aria-label="Open order ${escapeAttribute(order.id)}" title="Open order">↗</button><button class="order-action-button" type="button" data-action="history" aria-label="View history for ${escapeAttribute(order.id)}">History</button><button class="order-action-button order-delete-button" type="button" data-action="delete" aria-label="Delete order ${escapeAttribute(order.id)}">Delete</button></td>`;
-    row.addEventListener("click", (event) => {
-      if (event.target.closest("button, a, input, select, textarea")) return;
-      editOrder(order.id);
-    });
-    row.addEventListener("keydown", (event) => {
-      if ((event.key === "Enter" || event.key === " ") && event.target === row) {
-        event.preventDefault();
+      <td>${statusControl}${approvalNotice ? `<small class="approval-state">${escapeAttribute(approvalNotice)}</small>` : ""}${deliveryRecipientNotice}</td>
+      <td class="row-actions">${orderActions}</td>`;
+    if (canManageOrders) {
+      row.addEventListener("click", (event) => {
+        if (event.target.closest("button, a, input, select, textarea")) return;
         editOrder(order.id);
-      }
+      });
+      row.addEventListener("keydown", (event) => {
+        if ((event.key === "Enter" || event.key === " ") && event.target === row) {
+          event.preventDefault();
+          editOrder(order.id);
+        }
+      });
+    }
+    $(".icon-button", row)?.addEventListener("click", () => {
+      if (canManageOrders) editOrder(order.id);
+      else openPrintPreview(order, "orders");
     });
-    $(".icon-button", row).addEventListener("click", () => editOrder(order.id));
-    $(".status-pill", row).addEventListener("click", () => changeStatus(order.id));
-    $('[data-action="history"]', row).addEventListener("click", () => showOrderHistory(order.id));
-    $('[data-action="delete"]', row).addEventListener("click", () => deleteOrder(order.id));
+    $(".status-pill", row)?.addEventListener("click", () => changeStatus(order.id));
+    $('[data-action="history"]', row)?.addEventListener("click", () => showOrderHistory(order.id));
+    $('[data-action="delete"]', row)?.addEventListener("click", () => deleteOrder(order.id));
     return row;
   }
 
@@ -8528,7 +8897,7 @@
   }
 
   function refreshApprovalReminderIndicators() {
-    const canReviewDeliveryDetails = ["owner", "admin"].includes(cloudRole);
+    const canReviewDeliveryDetails = hasWorkspacePermission("approvals.review");
     let overdueCount = 0;
     $$("#approval-requests tr[data-request-type]").forEach((row) => {
       const timestamp = Number(row.dataset.requestTimestamp) || 0;
@@ -8556,7 +8925,7 @@
   function renderApprovalRequests() {
     const target = $("#approval-requests");
     if (!target) return;
-    const canReviewDeliveryDetails = ["owner", "admin"].includes(cloudRole);
+    const canReviewDeliveryDetails = hasWorkspacePermission("approvals.review");
     const requests = [
       ...orders.filter((order) => !order.deletedAt && order.approvalStatus === "pending")
         .map((order) => ({
@@ -8601,7 +8970,7 @@
         row.append(cell);
       });
       const actions = document.createElement("td");
-      if (["owner", "admin"].includes(cloudRole)) {
+      if (hasWorkspacePermission("approvals.review")) {
         const requestKey = `${request.type}:${request.id}`;
         const activeDecision = approvalRequestsInProgress.get(requestKey);
         ["approve", "reject"].forEach((decision) => {
@@ -8630,8 +8999,8 @@
   }
 
   async function decideApproval(request, decision) {
-    if (!["owner", "admin"].includes(cloudRole)) {
-      showToast("Only workspace admins can decide approval requests.");
+    if (!hasWorkspacePermission("approvals.review")) {
+      showToast("You do not have permission to review approval requests.");
       return;
     }
     const requestKey = `${request.type}:${request.id}`;
@@ -8728,7 +9097,7 @@
     removeDuplicatesButton.textContent = duplicateOrderCount
       ? `Remove duplicates (${duplicateOrderCount})`
       : "Remove duplicates";
-    const canReviewDeliveryDetails = ["owner", "admin"].includes(cloudRole);
+    const canReviewDeliveryDetails = hasWorkspacePermission("approvals.review");
     if (!canReviewDeliveryDetails) driverNotesPanelOpen = false;
     const driverNotesToggle = $("#toggle-driver-notes");
     driverNotesToggle.hidden = !canReviewDeliveryDetails;
@@ -9038,7 +9407,7 @@
     heading.append(time);
     if (showSender) {
       const sender = document.createElement("span");
-      sender.textContent = "Workspace owner";
+      sender.textContent = "Full Admin";
       heading.append(sender);
     }
     const state = document.createElement("span");
@@ -9193,7 +9562,7 @@
     if (offlineReadOnly || cloudRole !== "owner") {
       status.textContent = offlineReadOnly
         ? "Reconnect to manage sent messages."
-        : "Only the workspace owner can manage sent messages.";
+        : "Only the Full Admin can manage sent messages.";
       status.classList.add("error");
       return;
     }
@@ -9404,6 +9773,10 @@
   }
 
   async function exportReportExcel() {
+    if (cloudDeployment && !hasWorkspacePermission("workspace.export")) {
+      showToast("You do not have permission to export workspace data.");
+      return;
+    }
     if (!reportRows.length) {
       showToast("There is no report data to export.");
       return;
@@ -9801,7 +10174,7 @@
       dateCell.textContent = date;
       row.append(dateCell);
       const referenceCell = document.createElement("td");
-      if (entry.catalogEdit || entry.returnedTile) {
+      if (entry.catalogEdit || entry.returnedTile || !canEditItemHistoryReference(entry)) {
         referenceCell.textContent = entry.reference;
       } else {
         const referenceButton = document.createElement("button");
@@ -9823,7 +10196,7 @@
         row.append(cell);
       });
       const actionsCell = document.createElement("td");
-      if (["owner", "admin"].includes(cloudRole)) {
+      if (canManageItemHistoryEntry(entry)) {
         const deleteButton = document.createElement("button");
         deleteButton.type = "button";
         deleteButton.className = "order-action-button order-delete-button item-history-delete-button";
@@ -9849,6 +10222,34 @@
     $("#item-history-empty").hidden = entries.length > 0;
   }
 
+  function canEditItemHistoryReference(entry) {
+    if (!cloudDeployment) return true;
+    if (entry.orderId) return hasWorkspacePermission("orders.manage");
+    if (entry.quantityAdjustment) return hasWorkspacePermission("catalog.stock.manage");
+    return false;
+  }
+
+  function canManageItemHistoryEntry(entry) {
+    if (!cloudDeployment) return true;
+    if (entry.orderId) return hasWorkspacePermission("orders.manage");
+    if (entry.quantityAdjustment) return hasWorkspacePermission("catalog.stock.manage");
+    if (entry.returnedTile) return hasWorkspacePermission("returns.manage");
+    if (entry.catalogEdit) {
+      const history = catalogEditHistory.find((candidate) => candidate.id === entry.id);
+      const changes = history?.changes || (entry.catalogChange ? [entry.catalogChange] : []);
+      const productChanges = changes.some((change) =>
+        ["Product / description", "Q/ITEM", "UOM"].includes(change.field)
+      );
+      const stockChanges = changes.some((change) =>
+        ["Quantity", "Taken", "R/QUANTITY", "UOM/N", "STS"].includes(change.field)
+      );
+      return (!productChanges || hasWorkspacePermission("catalog.products.manage"))
+        && (!stockChanges || hasWorkspacePermission("catalog.stock.manage"))
+        && (productChanges || stockChanges);
+    }
+    return false;
+  }
+
   function snapshotCatalogProducts() {
     return productCatalog.map((item) => ({
       ...item,
@@ -9871,6 +10272,10 @@
   }
 
   async function deleteItemHistoryEntry(entry) {
+    if (!canManageItemHistoryEntry(entry)) {
+      showToast("You do not have permission to change this item history.");
+      return;
+    }
     if (entry.orderId) {
       await deleteOrder(entry.orderId);
       return;
@@ -9889,8 +10294,8 @@
   }
 
   async function deleteItemHistoryAdjustment(entry) {
-    if (cloudDeployment && !["owner", "admin"].includes(cloudRole)) {
-      showToast("Only workspace admins can reverse quantity adjustments.");
+    if (cloudDeployment && !hasWorkspacePermission("catalog.stock.manage")) {
+      showToast("You do not have permission to reverse quantity adjustments.");
       return;
     }
     if (!cloudUser || !supabaseClient) {
@@ -9986,8 +10391,8 @@
   }
 
   async function deleteItemHistoryCatalogEdit(entry) {
-    if (cloudDeployment && !["owner", "admin"].includes(cloudRole)) {
-      showToast("Only workspace admins can reverse catalog edits.");
+    if (!canManageItemHistoryEntry(entry)) {
+      showToast("You do not have permission to reverse this catalog edit.");
       return;
     }
     if (!cloudUser || !supabaseClient) {
@@ -10031,6 +10436,10 @@
   }
 
   async function deleteItemHistoryReturnedTile(entry) {
+    if (cloudDeployment && !hasWorkspacePermission("returns.manage")) {
+      showToast("You do not have permission to delete returned-tile history.");
+      return;
+    }
     if (!cloudUser || !supabaseClient) {
       showToast("Sign in to delete returned-tile history.");
       return;
@@ -10063,6 +10472,10 @@
   }
 
   function editItemHistoryReference(cell, entry) {
+    if (!canEditItemHistoryReference(entry)) {
+      showToast("You do not have permission to edit this item history reference.");
+      return;
+    }
     if (cell.querySelector("input")) return;
     const input = document.createElement("input");
     input.type = "text";
@@ -10183,6 +10596,10 @@
   }
 
   function openNewOrder(category = categories[0]) {
+    if (cloudDeployment && !hasWorkspacePermission("orders.create")) {
+      showToast("You do not have permission to create orders.");
+      return;
+    }
     if ($("#new-order-view").classList.contains("active") && !confirmDiscardUnsavedOrder()) return;
     resetForm();
     $("#category-select").value = category;
@@ -10192,6 +10609,10 @@
   }
 
   function editOrder(id) {
+    if (cloudDeployment && !hasWorkspacePermission("orders.manage")) {
+      showToast("You do not have permission to edit orders.");
+      return;
+    }
     if ($("#new-order-view").classList.contains("active") && !confirmDiscardUnsavedOrder()) return;
     const order = orders.find((entry) => entry.id === id);
     if (!order || order.deletedAt) return;
@@ -10254,6 +10675,25 @@
 
   async function saveOrder(event) {
     event.preventDefault();
+    const requiredPermission = editingId ? "orders.manage" : "orders.create";
+    if (cloudDeployment && !hasWorkspacePermission(requiredPermission)) {
+      showToast("You do not have permission to save this order.");
+      return;
+    }
+    const driverNameInput = form.elements.driver;
+    const driverPhoneInput = form.elements.driverPhone;
+    const missingDriverName = !driverNameInput.value.trim();
+    const missingDriverPhone = !driverPhoneInput.value.trim();
+    if (missingDriverName || missingDriverPhone) {
+      const message = missingDriverName && missingDriverPhone
+        ? "Enter the driver's name and phone number."
+        : missingDriverName
+          ? "Enter the driver's name."
+          : "Enter the driver's phone number.";
+      showToast(message);
+      (missingDriverName ? driverNameInput : driverPhoneInput).focus();
+      return;
+    }
     const transferId = form.elements.transferId.value.trim();
     const duplicateTransfer = findDuplicateTransferOrder(transferId, editingId);
     if (duplicateTransfer) {
@@ -10381,6 +10821,10 @@
   }
 
   async function changeStatus(id) {
+    if (cloudDeployment && !hasWorkspacePermission("orders.manage")) {
+      showToast("You do not have permission to change order status.");
+      return;
+    }
     const order = orders.find((entry) => entry.id === id);
     if (!order || order.deletedAt) return;
     if (order.approvalStatus === "pending") {
@@ -10454,6 +10898,10 @@
   }
 
   async function deleteOrder(id) {
+    if (cloudDeployment && !hasWorkspacePermission("orders.manage")) {
+      showToast("You do not have permission to delete this order.");
+      return;
+    }
     const order = orders.find((entry) => entry.id === id);
     if (!order || order.deletedAt) return;
     if (!window.confirm(`Delete order ${order.id} for ${order.customer}? Its catalog changes will be restored; its activity history will be retained.`)) return;
@@ -10776,6 +11224,10 @@
   });
   $("#user-form").addEventListener("submit", saveWorkspaceUser);
   $("#users-refresh").addEventListener("click", loadWorkspaceUsers);
+  $("#workspace-permission-role").addEventListener("change", renderWorkspacePermissionSelectors);
+  $("#workspace-permission-user").addEventListener("change", renderWorkspacePermissionSelectors);
+  $("#save-workspace-permissions").addEventListener("click", () => saveWorkspacePermissions());
+  $("#reset-workspace-permissions").addEventListener("click", () => saveWorkspacePermissions(true));
   $("#workspace-message-audience").addEventListener("change", renderWorkspaceUsers);
   $("#select-all-message-users").addEventListener("change", (event) => {
     workspaceUsers.forEach((user) => {
@@ -11305,10 +11757,9 @@
     renderWorkspaceLocation();
     renderUnassignedOrders();
     const isDriver = cloudDeployment && cloudRole === "driver";
-    const isStaff = cloudDeployment && cloudRole === "staff";
     const canManageUsers = cloudDeployment && cloudRole === "owner";
     const canViewMessages = cloudDeployment && Boolean(cloudUser);
-    const canViewDriverOrderTotals = cloudDeployment && cloudRole === "owner";
+    const canViewDriverOrderTotals = cloudDeployment && hasWorkspacePermission("drivers.report.all");
     $("#app-shell").hidden = false;
     $("#app-shell").classList.toggle("offline-read-only", offlineReadOnly);
     $("#offline-read-only-banner").hidden = !offlineReadOnly;
@@ -11316,23 +11767,26 @@
     $("#sign-out").hidden = !cloudDeployment;
     $$("[data-view]").forEach((link) => {
       const viewName = link.dataset.view;
-      link.hidden = isDriver
-        ? !["drivers", "messages"].includes(viewName)
-        : (isStaff && STAFF_RESTRICTED_VIEWS.has(viewName))
-          || (viewName === "users" && !canManageUsers)
-          || (viewName === "messages" && !canViewMessages);
+      const permission = requiredWorkspacePermissionForView(viewName);
+      link.hidden = Boolean(permission && !hasWorkspacePermission(permission))
+        || viewName === "users" && !canManageUsers
+        || viewName === "messages" && !canViewMessages;
     });
     $("#users-view").hidden = !canManageUsers;
-    $("#messages-view").hidden = !canViewMessages;
-    $("#add-catalog-product").hidden = cloudDeployment && !["owner", "admin"].includes(cloudRole);
-    $("#upload-workbook").hidden = cloudDeployment && !["owner", "admin"].includes(cloudRole);
-    $("#approvals-panel").hidden = !cloudDeployment || isDriver;
+    $("#messages-view").hidden = !canViewMessages || !hasWorkspacePermission("messages.view");
+    $("#add-catalog-product").hidden = cloudDeployment && !hasWorkspacePermission("catalog.products.manage");
+    $("#upload-workbook").hidden = cloudDeployment && !hasWorkspacePermission("catalog.import");
+    $("#export-catalog").hidden = cloudDeployment && !hasWorkspacePermission("workspace.export");
+    $("#export-returned-tiles").hidden = cloudDeployment && !hasWorkspacePermission("workspace.export");
+    $("#export-report").hidden = cloudDeployment && !hasWorkspacePermission("workspace.export");
+    $("#approvals-panel").hidden = !cloudDeployment || !hasWorkspacePermission("approvals.review");
     $("#account-avatar").hidden = !cloudDeployment;
     $("#sidebar-account-profile").hidden = false;
-    $(".drivers-layout").hidden = isDriver;
-    $("#show-shaafici-drivers").hidden = isDriver;
-    $("#shaafici-driver-panel").hidden = !isDriver;
+    $(".drivers-layout").hidden = isDriver || !hasWorkspacePermission("drivers.directory.view");
+    $("#show-shaafici-drivers").hidden = isDriver || !hasWorkspacePermission("drivers.directory.view");
+    $("#shaafici-driver-panel").hidden = !isDriver || !hasWorkspacePermission("drivers.assigned.view");
     $("#show-driver-order-totals").hidden = !canViewDriverOrderTotals || isDriver;
+    $("#save-driver").hidden = cloudDeployment && !hasWorkspacePermission("drivers.directory.add");
     if (!canViewDriverOrderTotals || isDriver) $("#driver-order-totals-panel").hidden = true;
     $("#drivers-view").classList.toggle("driver-self-view", isDriver);
     $("#shaafici-driver-search-wrap").hidden = isDriver;
@@ -11352,8 +11806,8 @@
     renderAccountAvatar(cloudUser);
     $("#welcome-greeting").textContent = greetingForTime();
     $("#welcome-user").textContent = usernameForUser(cloudUser);
-    $("#export-data").hidden = cloudDeployment && (isDriver || !["owner", "admin"].includes(cloudRole));
-    $("#import-data").hidden = !cloudDeployment || isDriver || !["owner", "admin"].includes(cloudRole);
+    $("#export-data").hidden = cloudDeployment && !hasWorkspacePermission("workspace.export");
+    $("#import-data").hidden = !cloudDeployment || !hasWorkspacePermission("workspace.import");
     $("#storage-description").textContent = cloudDeployment
       ? `Signed in as ${cloudUser?.email || "workspace member"}.`
       : "Your orders are saved on this device.";
@@ -11380,7 +11834,15 @@
     renderOverview();
     if (!isDriver && !offlineReadOnly) runScheduledReports();
     refreshPreview();
-    if (isDriver) setView("drivers", { recordHistory: false, confirmUnsaved: false });
+    const activeView = $(".view.active")?.id.replace(/-view$/, "") || "overview";
+    if (cloudDeployment && !hasWorkspacePermission(requiredWorkspacePermissionForView(activeView))
+      && requiredWorkspacePermissionForView(activeView)) {
+      setView(firstAccessibleWorkspaceView(), { recordHistory: false, confirmUnsaved: false });
+    } else if (isDriver && hasWorkspacePermission("drivers.assigned.view")) {
+      setView("drivers", { recordHistory: false, confirmUnsaved: false });
+    } else if (isDriver) {
+      setView(firstAccessibleWorkspaceView(), { recordHistory: false, confirmUnsaved: false });
+    }
   }
 
   function isOfflineReadOnlyButtonAllowed(button) {

@@ -6834,7 +6834,7 @@
         else if (rows.length) rows[rows.length - 1].lines.push(line);
       }
       rows.forEach((row) => {
-        const texts = row.lines.flatMap((line) => line.items.map((item) => item.text));
+        const texts = row.lines[0].items.map((item) => item.text);
         const orderedText = texts.find((text) => /^Ordered:\s*/i.test(text));
         const orderedMatch = orderedText?.match(/^Ordered:\s*(\d+(?:\.\d+)?)/i);
         const quantities = [];
@@ -6846,6 +6846,7 @@
           if (parsed) quantities.push(...parsed);
           else if (text !== "ORDER NOTES") productLines.push(text);
         });
+        if (!orderedMatch && !quantities.length) return;
         const extractedProduct = productLines.join(" ").trim();
         const catalogMatches = getCatalogProductMatches(extractedProduct);
         const catalogProduct = getCatalogProduct(extractedProduct);
@@ -6940,6 +6941,12 @@
     return { quantity: Number(quantityText.replaceAll(",", "")), unit };
   }
 
+  function hasDeliverySlipQuantity(items, minX) {
+    return items.some((item) =>
+      item.x >= minX && /-?[\d,]+(?:\.\d+)?/.test(item.text)
+    );
+  }
+
   async function parseDeliverySlipPdf(buffer) {
     if (!window.pdfjsLib) throw new Error("The offline PDF reader did not load. Reload the website and try again.");
     window.pdfjsLib.GlobalWorkerOptions.workerSrc = "vendor/pdfjs/pdf.worker.min.js";
@@ -7007,8 +7014,11 @@
         const lineText = productItems.map((item) => item.text).join(" ").trim();
         if (isDeliverySlipPlaceholder(lineText)) return;
         const code = extractCatalogCode(productItems.map((item) => item.text).join(" "));
-        if (code) rows.push({ code, lines: [{ line, productItems }] });
-        else if (rows.length && productItems.length) rows[rows.length - 1].lines.push({ line, productItems });
+        if (code && hasDeliverySlipQuantity(line.items, orderedStart)) {
+          rows.push({ code, lines: [{ line, productItems }] });
+        } else if (rows.length && productItems.length) {
+          rows[rows.length - 1].lines.push({ line, productItems });
+        }
       });
 
       rows.forEach((row) => {
@@ -7016,10 +7026,7 @@
         const orderQuantity = readDeliveryQuantity(firstLine.items, orderedStart, deliveredStart, "PCS");
         const deliveredQuantity = readDeliveryQuantity(firstLine.items, deliveredStart, Number.POSITIVE_INFINITY, orderQuantity.unit);
         const catalogMatches = getCatalogProductsByCode(row.code);
-        const descriptions = row.lines.map(({ productItems }) =>
-          productItems.map((item) => item.text).join(" ").trim()
-        ).filter(Boolean);
-        const product = descriptions.join(" ").replace(/\s+/g, " ").trim();
+        const product = row.lines[0].productItems.map((item) => item.text).join(" ").replace(/\s+/g, " ").trim();
         const normalizedProduct = cleanPdfText(product).toLocaleLowerCase();
         const exactMatches = catalogMatches.filter((item) =>
           cleanPdfText(item.product).toLocaleLowerCase() === normalizedProduct

@@ -10691,16 +10691,13 @@
     const driverPhoneInput = form.elements.driverPhone;
     const missingDriverName = !driverNameInput.value.trim();
     const missingDriverPhone = !driverPhoneInput.value.trim();
-    if (missingDriverName || missingDriverPhone) {
-      const message = missingDriverName && missingDriverPhone
+    const driverDetailsWarning = missingDriverName || missingDriverPhone
+      ? missingDriverName && missingDriverPhone
         ? "Enter the driver's name and phone number."
         : missingDriverName
           ? "Enter the driver's name."
-          : "Enter the driver's phone number.";
-      showToast(message);
-      (missingDriverName ? driverNameInput : driverPhoneInput).focus();
-      return;
-    }
+          : "Enter the driver's phone number."
+      : "";
     const transferId = form.elements.transferId.value.trim();
     const duplicateTransfer = findDuplicateTransferOrder(transferId, editingId);
     if (duplicateTransfer) {
@@ -10819,9 +10816,10 @@
     orderFormSnapshot = currentOrderFormSnapshot();
     renderOverview();
     renderApprovalRequests();
-    showToast(pendingApproval
+    const saveMessage = pendingApproval
       ? "Order submitted for admin approval; stock has not changed."
-      : index >= 0 ? "Order updated successfully." : "Order saved successfully.");
+      : index >= 0 ? "Order updated successfully." : "Order saved successfully.";
+    showToast(driverDetailsWarning ? `${saveMessage} ${driverDetailsWarning}` : saveMessage);
     editingId = order.id;
     refreshPreview();
     openPrintPreview(order, "overview");

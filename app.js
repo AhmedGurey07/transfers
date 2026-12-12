@@ -1380,7 +1380,6 @@
       return;
     }
     const isNewProduct = editingCatalogIndex < 0;
-    updateCatalogDerivedFields();
     const previous = productCatalog[editingCatalogIndex];
     const updatedProduct = {
       product,

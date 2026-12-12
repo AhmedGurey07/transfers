@@ -690,7 +690,7 @@ $$;
 
 drop function if exists public.get_current_driver_delivery_rank();
 
-create function public.get_current_driver_delivery_rank()
+create function public.get_current_driver_delivery_rank(p_year integer)
 returns table (driver_rank integer, total_drivers integer, is_top boolean, other_top_drivers jsonb)
 language sql
 stable
@@ -729,6 +729,16 @@ as $$
           then (order_record.data->>'deletedAt')::numeric <= 0
         else true
       end
+      and (
+        p_year is null
+        or case
+          when coalesce(order_record.data->>'date', '') ~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}'
+            then left(order_record.data->>'date', 4)::integer
+          when coalesce(order_record.data->>'createdAt', '') ~ '^[0-9]+([.][0-9]+)?$'
+            then extract(year from to_timestamp((order_record.data->>'createdAt')::double precision / 1000))::integer
+          else null
+        end = p_year
+      )
       and (
         (
           regexp_replace(coalesce(order_record.data->>'driverPhone', ''), '[^0-9]', '', 'g') <> ''
@@ -817,13 +827,13 @@ $$;
 revoke all on function public.current_workspace_role() from public, anon, authenticated;
 revoke all on function public.current_workspace_driver_key() from public, anon, authenticated;
 revoke all on function public.current_workspace_driver_name() from public, anon, authenticated;
-revoke all on function public.get_current_driver_delivery_rank() from public, anon, authenticated;
+revoke all on function public.get_current_driver_delivery_rank(integer) from public, anon, authenticated;
 revoke all on function public.current_workspace_location_id() from public, anon, authenticated;
 revoke all on function public.can_access_workspace_location(text) from public, anon, authenticated;
 grant execute on function public.current_workspace_role() to authenticated;
 grant execute on function public.current_workspace_driver_key() to authenticated;
 grant execute on function public.current_workspace_driver_name() to authenticated;
-grant execute on function public.get_current_driver_delivery_rank() to authenticated;
+grant execute on function public.get_current_driver_delivery_rank(integer) to authenticated;
 grant execute on function public.current_workspace_location_id() to authenticated;
 grant execute on function public.can_access_workspace_location(text) to authenticated;
 

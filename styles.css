@@ -112,11 +112,25 @@ button { cursor: pointer; }
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+.workspace-year-switcher { display: flex; align-items: center; gap: 6px; color: #798378; font-size: 9px; font-weight: 700; }
+.workspace-year-switcher select {
+  min-width: 78px;
+  height: 34px;
+  padding: 0 24px 0 9px;
+  border: 1px solid #dfe7df;
+  border-radius: 7px;
+  color: #526457;
+  background: #fff;
+  font-size: 10px;
+  font-weight: 600;
+}
 .topbar-actions { display: flex; gap: 15px; align-items: center; }
 @media screen and (max-width: 620px) {
   .workspace-location-switcher { max-width: 140px; }
   .workspace-location-switcher select { height: 32px; padding-left: 7px; font-size: 9px; }
   .workspace-location-name { max-width: 120px; font-size: 9px; }
+  .workspace-year-switcher { gap: 3px; font-size: 8px; }
+  .workspace-year-switcher select { min-width: 68px; height: 32px; padding-left: 6px; font-size: 9px; }
   .location-review-controls { align-items: stretch; flex-direction: column; }
   .location-review-controls select { min-width: 120px; width: 100%; }
 }
@@ -1323,6 +1337,7 @@ form .auth-field input::placeholder {
 .order-day-group-filter:hover, .order-day-group-filter:focus-visible { color: var(--green); text-decoration: underline; }
 .order-day-group-filter[aria-pressed="true"] { color: var(--green); }
 .order-day-group-count { color: #768276; font-size: 9px; }
+.order-year-carryover { padding: 3px 6px; border-radius: 999px; color: #735b1e; background: #fff3cc; font-size: 8px; font-weight: 700; }
 @media (max-width: 620px) {
   .table-card tbody tr.order-day-group-row { display: block; }
   .table-card tbody tr.order-day-group-row td.order-day-group-cell { display: block; }
@@ -2857,6 +2872,7 @@ form .auth-field input::placeholder {
   html[data-theme="dark"] .table-card tbody tr.order-day-group-row td.order-day-group-cell { border-color: #304136; background: #1b2a20; }
   html[data-theme="dark"] .order-day-group-filter { color: #b4d6bb; }
   html[data-theme="dark"] .order-day-group-count { color: var(--muted); }
+  html[data-theme="dark"] .order-year-carryover { color: #f0d892; background: #493d1e; }
   html[data-theme="dark"] .catalog-table thead { background: var(--surface-raised); }
   html[data-theme="dark"] #catalog-view .catalog-table th:nth-child(n) {
     color: #c2d4c7;

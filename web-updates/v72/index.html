@@ -1,0 +1,795 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#f5f6f2">
+  <link rel="manifest" href="manifest.webmanifest?v=202611232334">
+  <link rel="icon" type="image/png" sizes="512x512" href="shaafici-app-icon.png?v=202611232259">
+  <title>SHAAFICI — Inventory</title>
+  <link rel="stylesheet" href="styles.css?v=web-72">
+  <script src="supabase-config.js"></script>
+  <script src="products.js" defer></script>
+  <script src="vendor/pdfjs/pdf.min.js" defer></script>
+  <script src="vendor/html2canvas/html2canvas.min.js" defer></script>
+  <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2" defer></script>
+  <script src="app.js?v=web-72" defer></script>
+</head>
+<body>
+  <section class="auth-gate" id="app-update-gate" aria-labelledby="app-update-title" hidden>
+    <div class="auth-card">
+      <img class="theme-aware-logo" src="shaafici-wordmark-light.png" data-light-src="shaafici-wordmark-light.png" data-dark-src="shaafici-wordmark-dark.png" alt="SHAAFICI">
+      <p class="eyebrow">APP UPDATE</p>
+      <h1 id="app-update-title">Checking for updates</h1>
+      <p class="auth-copy" id="app-update-copy">The latest app version is required before sign-in.</p>
+      <button class="button button-primary auth-submit" id="app-update-button" type="button" disabled>Checking for updates…</button>
+      <p class="auth-status" id="app-update-status" role="status" aria-live="polite"></p>
+    </div>
+  </section>
+  <section class="auth-gate" id="auth-gate" aria-labelledby="auth-title" hidden>
+    <form class="auth-card" id="auth-form">
+      <img class="theme-aware-logo" src="shaafici-wordmark-light.png" data-light-src="shaafici-wordmark-light.png" data-dark-src="shaafici-wordmark-dark.png" alt="SHAAFICI">
+      <p class="eyebrow">SHAAFICI · INVENTORY</p>
+      <h1 id="auth-title">Sign in to your workspace</h1>
+      <p class="auth-copy">Your orders and saved drivers are stored securely online.</p>
+      <label class="auth-field">Email
+        <input id="auth-email" type="email" autocomplete="username" required>
+      </label>
+      <label class="auth-field">Password
+        <input id="auth-password" type="password" autocomplete="current-password" required>
+      </label>
+      <button class="button button-primary auth-submit" id="auth-submit" type="submit">Sign in</button>
+      <p class="auth-copy auth-signup-note">Accounts are created by workspace admins. Ask an admin to create your account and securely share your initial password.</p>
+      <button class="button button-secondary offline-open-button" id="offline-open" type="button" hidden><span id="offline-open-label-full"></span><span class="offline-open-label-mobile">Open cached workspace</span></button>
+      <p class="auth-copy offline-cache-note" id="offline-cache-note" hidden>Cached data is on this device and can be viewed by anyone using this browser profile. Sign out to clear its offline copy.</p>
+      <p class="auth-status" id="auth-status" role="status" aria-live="polite"></p>
+    </form>
+    <form class="auth-card" id="invite-signup-form" hidden>
+      <img class="theme-aware-logo" src="shaafici-wordmark-light.png" data-light-src="shaafici-wordmark-light.png" data-dark-src="shaafici-wordmark-dark.png" alt="SHAAFICI">
+      <p class="eyebrow">INVITED WORKSPACE MEMBER</p>
+      <h1 id="invite-signup-title">Complete your signup</h1>
+      <p class="auth-copy">Set your username and password. You can also add a profile photo.</p>
+      <label class="auth-field">Username
+        <input id="invite-username" type="text" maxlength="120" autocomplete="name" required>
+      </label>
+      <label class="auth-field">Email
+        <input id="invite-email" type="email" autocomplete="username" readonly required>
+      </label>
+      <label class="auth-field">Create password
+        <input id="invite-password" type="password" autocomplete="new-password" minlength="8" required>
+      </label>
+      <label class="auth-field">Confirm password
+        <input id="invite-password-confirm" type="password" autocomplete="new-password" minlength="8" required>
+      </label>
+      <label class="auth-field">Profile photo (optional)
+        <input id="invite-avatar-file" type="file" accept="image/png,image/jpeg,image/webp">
+      </label>
+      <button class="button button-primary auth-submit" id="invite-signup-submit" type="submit">Create account</button>
+      <p class="auth-status" id="invite-signup-status" role="status" aria-live="polite"></p>
+    </form>
+  </section>
+  <div class="app-shell" id="app-shell" hidden>
+    <button class="mobile-nav-backdrop" id="mobile-nav-backdrop" type="button" aria-label="Close navigation" hidden></button>
+    <aside class="sidebar" id="app-sidebar">
+      <a class="brand" href="#" aria-label="SHAAFICI Inventory home">
+        <span class="brand-lockup">
+          <img class="brand-logo theme-aware-logo" src="shaafici-wordmark-light.png" data-light-src="shaafici-wordmark-light.png" data-dark-src="shaafici-wordmark-dark.png" alt="SHAAFICI">
+          <span class="brand-location-label sidebar-brand-location" id="sidebar-brand-location"></span>
+        </span>
+      </a>
+
+      <div class="nav-label">WORKSPACE</div>
+      <nav class="navigation" aria-label="Main navigation">
+        <a class="nav-link active" href="#overview" data-view="overview"><span class="nav-icon">⌂</span> Overview</a>
+        <a class="nav-link" href="#orders" data-view="orders"><span class="nav-icon">▤</span> All orders <span class="nav-count" id="nav-order-count">0</span></a>
+        <a class="nav-link" href="#history" data-view="history"><span class="nav-icon">◷</span> User activity log</a>
+        <a class="nav-link" href="#notifications" data-view="notifications"><span class="nav-icon">♧</span> Notifications <span class="nav-count" id="nav-notification-count" hidden>0</span></a>
+        <a class="nav-link" href="#messages" data-view="messages"><span class="nav-icon">✉</span> Messages <span class="nav-count" id="nav-message-count" hidden>0</span></a>
+        <a class="nav-link" href="#reports" data-view="reports"><span class="nav-icon">▥</span> Reports</a>
+        <a class="nav-link" href="#transfer-history" data-view="transfer-history"><span class="nav-icon">↔</span> Transfer history</a>
+        <a class="nav-link" href="#item-history" data-view="item-history"><span class="nav-icon">▤</span> Item history</a>
+        <a class="nav-link" href="#product-uploads" data-view="product-uploads"><span class="nav-icon">⇧</span> Excel uploads <span class="nav-count" id="nav-catalog-upload-count" hidden>0</span></a>
+        <a class="nav-link" href="#returned-tiles" data-view="returned-tiles"><span class="nav-icon">↩</span> Returned tiles</a>
+        <a class="nav-link" href="#new-order" data-view="new-order"><span class="nav-icon">＋</span> Create an order</a>
+        <a class="nav-link" href="#drivers" data-view="drivers"><span class="nav-icon">♧</span> Drivers</a>
+        <a class="nav-link" href="#catalog" data-view="catalog"><span class="nav-icon">▦</span> Product catalog</a>
+        <a class="nav-link" href="#users" data-view="users" id="users-nav-link" hidden><span class="nav-icon">♙</span> Users</a>
+      </nav>
+
+      <div class="sidebar-bottom">
+        <div class="sidebar-account">
+          <button class="sidebar-account-profile" id="sidebar-account-profile" type="button" aria-label="Open your profile">
+            <span class="sidebar-account-avatar"><span id="sidebar-avatar-initials">AG</span><img id="sidebar-avatar-image" alt="" hidden></span>
+            <span class="sidebar-account-details"><strong id="sidebar-account-name">Workspace user</strong><small id="sidebar-account-id">Signed in</small></span>
+          </button>
+          <button class="sidebar-logout" id="sign-out" type="button" aria-label="Log out" title="Log out">↪</button>
+        </div>
+        <div class="sidebar-footer">A simpler way to keep business moving.</div>
+      </div>
+    </aside>
+
+    <main class="main-content">
+      <div class="offline-read-only-banner" id="offline-read-only-banner" role="status" aria-live="polite" hidden>
+        <span><strong>OFFLINE · READ ONLY</strong> Viewing the last saved workspace copy on this device.</span>
+        <button class="button button-secondary" id="offline-reload" type="button" hidden>Reload to sync</button>
+      </div>
+      <header class="topbar">
+        <button class="mobile-menu-toggle" id="mobile-menu-toggle" type="button" aria-label="Open menu" aria-controls="app-sidebar" aria-expanded="false">
+          <span></span><span></span><span></span>
+        </button>
+        <button class="app-back-button" id="app-back-button" type="button" aria-label="Go back" title="Go back" hidden>
+          <span aria-hidden="true">←</span><span>Back</span>
+        </button>
+        <div class="breadcrumb"><span>Workspace</span><span class="crumb-slash">/</span><strong id="breadcrumb-current">Overview</strong></div>
+        <label class="workspace-location-switcher" id="workspace-location-switcher" hidden><span class="sr-only">Active location</span><select id="workspace-location-select" aria-label="Active location"></select></label>
+        <span class="workspace-location-name" id="workspace-location-name" hidden></span>
+        <label class="workspace-year-switcher" id="workspace-year-switcher" hidden><span>YEAR</span><select id="workspace-data-year" aria-label="Show business data for year"></select></label>
+        <div class="topbar-actions"><span class="today-label" id="today-label"></span><button class="theme-toggle" id="theme-toggle" type="button" aria-label="Switch to dark mode" aria-pressed="false" title="Switch to dark mode"><span id="theme-toggle-icon" aria-hidden="true">☾</span></button><button class="avatar" id="account-avatar" type="button" aria-label="Open your profile"><span id="account-avatar-initials">AG</span><img id="account-avatar-image" alt="" hidden></button></div>
+      </header>
+
+      <section class="view active" id="overview-view" aria-labelledby="welcome-title">
+        <div class="welcome-row">
+          <div><p class="eyebrow">YOUR BUSINESS AT A GLANCE</p><h1 id="welcome-title"><span id="welcome-greeting">Good day</span>, <span id="welcome-user">Ahmed</span> <span class="wave">✳</span></h1><p class="welcome-copy">Keep every order organized, from the first item to the final delivery.</p></div>
+          <div class="overview-actions">
+            <button class="button button-secondary" type="button" id="upload-order-pdf">Upload order PDF</button>
+            <button class="button button-secondary" type="button" id="export-data" hidden>Export workspace backup</button>
+            <button class="button button-secondary" type="button" id="import-data" hidden>Restore workspace backup</button>
+            <button class="button button-primary" type="button" data-action="new-order"><span class="button-plus">＋</span> Create new order</button>
+            <input id="order-pdf-file" type="file" accept=".pdf,application/pdf" hidden>
+            <input id="data-backup-file" type="file" accept=".json,application/json" hidden>
+            <p class="pdf-import-hint">Upload this website's orders or text-based delivery slips. Scanned PDFs are not supported.</p>
+            <p id="pdf-import-status" class="pdf-import-status" role="status" aria-live="polite" hidden></p>
+            <p id="data-backup-status" class="pdf-import-status" role="status" aria-live="polite" hidden></p>
+          </div>
+        </div>
+
+        <div class="stat-grid">
+          <button class="stat-card stat-card-button" type="button" data-overview-stat="total-orders"><span class="stat-top"><span class="stat-label">TOTAL ORDERS</span><span class="stat-icon icon-lilac">▤</span></span><span class="stat-number" id="stat-total">0</span><span class="stat-foot"><span class="stat-foot-label">Saved in selected year</span></span></button>
+          <button class="stat-card stat-card-button" type="button" data-overview-stat="pending"><span class="stat-top"><span class="stat-label">PENDING</span><span class="stat-icon icon-amber">◷</span></span><span class="stat-number" id="stat-pending">0</span><span class="stat-foot"><span class="stat-foot-label">Awaiting fulfilment</span></span></button>
+          <button class="stat-card stat-card-button" type="button" data-overview-stat="in-progress"><span class="stat-top"><span class="stat-label">IN PROGRESS</span><span class="stat-icon icon-lilac">↗</span></span><span class="stat-number" id="stat-in-progress">0</span><span class="stat-foot"><span class="stat-foot-label">Being fulfilled</span></span></button>
+          <button class="stat-card stat-card-button" type="button" data-overview-stat="delivered"><span class="stat-top"><span class="stat-label">DELIVERED</span><span class="stat-icon icon-green">✓</span></span><span class="stat-number" id="stat-delivered">0</span><span class="stat-foot"><span class="stat-foot-label">Completed orders</span></span></button>
+          <button class="stat-card stat-card-button" type="button" data-overview-stat="cancelled"><span class="stat-top"><span class="stat-label">CANCELLED</span><span class="stat-icon icon-amber">×</span></span><span class="stat-number" id="stat-cancelled">0</span><span class="stat-foot"><span class="stat-foot-label">Cancelled orders</span></span></button>
+          <button class="stat-card stat-card-button overdue-stat-card" type="button" data-overview-stat="overdue"><span class="stat-top"><span class="stat-label">OVERDUE</span><span class="stat-icon icon-amber">!</span></span><span class="stat-number" id="stat-overdue">0</span><span class="stat-foot"><span class="stat-foot-label">Pending 2+ days · In progress 1+ day</span></span></button>
+          <button class="stat-card stat-card-button" type="button" data-overview-stat="total-items"><span class="stat-top"><span class="stat-label">TOTAL ITEMS</span><span class="stat-icon icon-green">▦</span></span><span class="stat-number" id="stat-items">0</span><span class="stat-foot"><span class="stat-foot-label">Products in the catalog</span></span></button>
+          <button class="stat-card stat-card-button low-stock-stat-card" type="button" data-overview-stat="low-stock"><span class="stat-top"><span class="stat-label">LOW STOCK</span><span class="stat-icon icon-amber">!</span></span><span class="stat-number" id="stat-low-stock">0</span><span class="stat-foot"><span class="stat-foot-label">UOM/N from 1 through 20 · excludes ended products</span></span></button>
+          <button class="stat-card stat-card-button" type="button" data-overview-stat="ended-products"><span class="stat-top"><span class="stat-label">ENDED PRODUCTS</span><span class="stat-icon icon-lilac">×</span></span><span class="stat-number" id="stat-ended-products">0</span><span class="stat-foot"><span class="stat-foot-label">R/QUANTITY 0 or STS END</span></span></button>
+          <button class="stat-card stat-card-button" type="button" data-overview-stat="critical-stock"><span class="stat-top"><span class="stat-label">CRITICAL CONDITION</span><span class="stat-icon icon-amber">!</span></span><span class="stat-number" id="stat-critical-stock">0</span><span class="stat-foot"><span class="stat-foot-label">Products with negative R/QUANTITY</span></span></button>
+        </div>
+
+        <section class="overview-analytics" aria-labelledby="overview-analytics-title">
+          <div class="analytics-heading">
+            <div><p class="eyebrow">ORDER INSIGHTS</p><h2 id="overview-analytics-title">Product sales and branch activity</h2><p class="welcome-copy" id="overview-analytics-period"></p></div>
+            <div class="overview-analytics-filters">
+              <label class="overview-date-filter"><span>Date and time</span><input id="overview-date" type="datetime-local"></label>
+              <label class="overview-period-filter"><span>Period</span><select id="overview-period"><option value="day">Day</option><option value="week">Week</option><option value="month">Month</option><option value="year">Year</option></select></label>
+            </div>
+          </div>
+          <div class="analytics-grid">
+            <section class="analytics-card" aria-labelledby="top-products-title">
+              <div class="analytics-card-heading"><h3 id="top-products-title">Top-selling products</h3><span>Orders</span></div>
+              <ol class="analytics-list" id="overview-product-sales"></ol>
+              <p class="analytics-empty" id="overview-products-empty" hidden>No product sales in this period.</p>
+            </section>
+            <section class="analytics-card" aria-labelledby="branch-activity-title">
+              <div class="analytics-card-heading"><h3 id="branch-activity-title">Branch activity</h3><span>Orders</span></div>
+              <ol class="analytics-list" id="overview-branch-activity"></ol>
+              <p class="analytics-empty" id="overview-branches-empty" hidden>No branch activity in this period.</p>
+            </section>
+          </div>
+        </section>
+
+        <div class="section-heading"><div><p class="eyebrow">RECENT ACTIVITY</p><h2>Recent orders</h2></div><button class="text-button" type="button" data-action="all-orders">View all orders <span>→</span></button></div>
+        <div class="table-card">
+          <div class="table-scroll"><table><thead><tr><th data-order-sort="id">ORDER</th><th data-order-sort="customer">CUSTOMER</th><th data-order-sort="transferId">TRANSFER ID</th><th data-order-sort="date">DATE</th><th data-order-sort="status">STATUS</th><th><span class="sr-only">Actions</span></th></tr></thead><tbody id="recent-orders"></tbody></table></div>
+          <div class="empty-state" id="recent-empty"><span class="empty-icon">▤</span><strong>No orders yet</strong><span>Your saved orders will show up here.</span><button class="button button-secondary" type="button" data-action="new-order">Create your first order</button></div>
+        </div>
+
+      </section>
+
+      <section class="view" id="orders-view" aria-labelledby="orders-title">
+        <div class="page-heading"><div><p class="eyebrow">YOUR BUSINESS RECORDS</p><h1 id="orders-title">All orders</h1><p class="welcome-copy">Review, update, and print orders from the selected year. Previous-year unfinished orders stay visible for follow-up.</p></div><button class="button button-primary" type="button" data-action="new-order"><span class="button-plus">＋</span> Create new order</button></div>
+        <div class="filter-bar order-filters">
+          <label class="search-box"><span>⌕</span><input id="order-search" type="search" placeholder="Search order, customer, product, driver, or note" aria-label="Search orders"></label>
+          <label class="filter-select"><span class="sr-only">Filter by status</span><select id="status-filter"><option value="all">All statuses</option><option value="Pending">Pending</option><option value="In progress">In progress</option><option value="Delivered">Delivered</option><option value="Cancelled">Cancelled</option><option value="__overdue__">Overdue</option></select></label>
+          <label class="filter-select"><span class="sr-only">Filter by branch</span><input id="order-branch-filter" type="search" placeholder="Branch"></label>
+          <label class="filter-select"><span class="sr-only">Filter by driver</span><input id="order-driver-filter" type="search" placeholder="Driver"></label>
+          <button class="button button-secondary order-date-today" id="today-orders-filter" type="button" aria-label="Show today's transfers">Today</button>
+          <label class="filter-select order-date-filter-field"><span>FROM</span><input id="order-date-from-filter" type="date" aria-label="Show orders from this date"></label>
+          <label class="filter-select order-date-filter-field"><span>TO</span><input id="order-date-to-filter" type="date" aria-label="Show orders through this date"></label>
+          <button class="button button-secondary order-date-reset" id="clear-order-date-filters" type="button" aria-label="Clear date filters">All dates</button>
+          <button class="button button-secondary" id="remove-duplicate-orders" type="button" title="Keep the oldest order for each transfer ID in this branch and delete the duplicate copies." hidden>Remove duplicates</button>
+          <button class="button button-secondary" id="toggle-driver-notes" type="button" aria-controls="driver-notes-panel" aria-expanded="false" hidden>Driver Notes</button>
+        </div>
+        <section class="panel location-review-panel" id="unassigned-orders-panel" hidden>
+          <div class="panel-heading"><div><h2>Orders needing location review</h2><p>These existing orders did not match a known branch during migration. Assign each one before staff can access it.</p></div></div>
+          <div class="table-scroll"><table><thead><tr><th>ORDER</th><th>CUSTOMER</th><th>BRANCH</th><th>DATE</th><th>ASSIGN LOCATION</th></tr></thead><tbody id="unassigned-orders"></tbody></table></div>
+          <p class="auth-status" id="unassigned-orders-status" role="status" aria-live="polite"></p>
+        </section>
+        <section class="panel driver-notes-panel" id="driver-notes-panel" hidden>
+          <div class="panel-heading"><div><h2>Orders with driver notes</h2><p>Driver delivery notes are listed separately from the full order list.</p></div><div class="driver-notes-controls"><label class="search-box"><span aria-hidden="true">⌕</span><input id="driver-notes-search" type="search" placeholder="Search order, customer, driver, or note" aria-label="Search driver notes"></label><label class="date-filter-field order-date-filter-field"><span>DATE</span><input id="driver-notes-date-filter" type="date" aria-label="Filter driver notes by date"></label><button class="button button-secondary" id="clear-driver-notes-date-filter" type="button">Clear date</button><span class="item-count"><span id="driver-note-order-count">0</span> orders</span></div></div>
+          <div class="table-card"><div class="table-scroll"><table><thead><tr><th>ORDER</th><th>CUSTOMER</th><th>DRIVER</th><th>DATE</th><th>DRIVER NOTE</th><th><span class="sr-only">Actions</span></th></tr></thead><tbody id="driver-notes-orders"></tbody></table></div><div class="empty-state" id="driver-notes-empty"><span class="empty-icon">✎</span><strong>No orders with driver notes</strong><span>Orders with notes from drivers will appear here.</span></div></div>
+        </section>
+        <div class="table-card"><div class="table-scroll"><table><thead><tr><th data-order-sort="id">ORDER</th><th data-order-sort="customer">CUSTOMER</th><th data-order-sort="transferId">TRANSFER ID</th><th data-order-sort="date">DATE</th><th data-order-sort="status">STATUS</th><th><span class="sr-only">Actions</span></th></tr></thead><tbody id="all-orders"></tbody></table></div><div class="empty-state" id="orders-empty"><span class="empty-icon">⌕</span><strong>No matching orders</strong><span>Try changing your search or create a new order.</span></div></div>
+        <section class="panel approval-panel" id="approvals-panel">
+          <div class="panel-heading"><div><h2>Approval requests</h2><p>Order, stock adjustment, and driver delivery requests. Only workspace admins can approve or reject.</p><p id="approval-reminder-summary">Delivery confirmations waiting at least 4 hours are flagged here.</p></div></div>
+          <div class="table-scroll"><table><thead><tr><th>TYPE</th><th>REQUEST</th><th>REQUESTED BY</th><th>WHEN</th><th>STATUS</th><th><span class="sr-only">Actions</span></th></tr></thead><tbody id="approval-requests"></tbody></table></div>
+          <div class="empty-state" id="approvals-empty" hidden><strong>No approval requests</strong><span>Requests needing review will appear here.</span></div>
+        </section>
+      </section>
+
+      <section class="view" id="catalog-view" aria-labelledby="catalog-title">
+        <div class="page-heading"><div><p class="eyebrow">WAREHOUSE WORKBOOK</p><h1 id="catalog-title">Product catalog</h1><p class="welcome-copy" id="catalog-location-description">Products and quantities loaded from the warehouse Excel workbook.</p></div><div class="catalog-actions"><button class="button button-secondary" type="button" id="add-catalog-product">Add product</button><button class="button button-secondary" type="button" id="export-catalog">Export filtered data</button><button class="button button-secondary" type="button" id="upload-workbook">Upload Excel workbook</button><input id="workbook-file" type="file" accept=".xls,.xlsx,.xlsm,application/vnd.ms-excel,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,application/vnd.ms-excel.sheet.macroEnabled.12" hidden><span class="item-count"><span id="catalog-view-count">0</span> products</span></div></div>
+        <div class="low-stock-settings panel" role="note">Low-stock range: UOM/N from 1 through 20, inclusive. Ended products are shown separately.</div>
+        <div class="filter-bar"><label class="search-box"><span>⌕</span><input id="catalog-search" type="search" placeholder="Search product, code, unit, quantity, or STS" aria-label="Search product catalog by product, code, unit, quantity, or status"></label></div>
+        <div class="catalog-overview-filter" id="catalog-overview-filter" hidden><span id="catalog-overview-filter-label"></span><button class="text-button" type="button" id="catalog-overview-filter-clear">Show all products</button></div>
+        <div class="catalog-filter-panel" id="catalog-filter-panel" aria-label="Catalog filters">
+          <div class="catalog-filter-fields">
+            <label><span>R/QUANTITY</span><div><select data-catalog-filter-operator="rQuantities"><option value="=">=</option><option value="!=">≠</option><option value=">">&gt;</option><option value=">=">&ge;</option><option value="<">&lt;</option><option value="<=">&le;</option><option value="between">Between</option></select><input data-catalog-filter-value="rQuantities" type="number" step="any" placeholder="Any"><input data-catalog-filter-second="rQuantities" type="number" step="any" placeholder="And" hidden></div></label>
+            <label><span>STS</span><select data-catalog-filter-input="statuses"><option value="">All statuses</option><option value="END">END</option><option value="DONE">DONE</option></select></label>
+          </div>
+          <div class="catalog-filter-actions"><button class="button button-primary" type="button" id="catalog-filter-apply">Apply</button><button class="button button-quiet" type="button" id="catalog-filter-cancel">Cancel</button></div>
+        </div>
+        <form class="catalog-edit-form panel" id="catalog-edit-form" hidden>
+          <div class="panel-heading"><div><div><h2 id="catalog-edit-title">Edit catalog product</h2><p>Update every warehouse column. Separate multiple values with commas.</p></div></div><button class="button button-secondary" type="button" id="catalog-upload-products" hidden>Upload products</button><input id="catalog-products-file" type="file" accept=".xls,.xlsx,.xlsm,application/vnd.ms-excel,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,application/vnd.ms-excel.sheet.macroEnabled.12" hidden></div>
+          <div class="field-grid">
+            <label class="field field-wide"><span>Product / description <i>*</i></span><input id="catalog-edit-product" required maxlength="200"></label>
+            <label class="field"><span>Quantity</span><input id="catalog-edit-quantities" placeholder="e.g. 20"></label>
+            <label class="field"><span>Q/ITEM</span><input id="catalog-edit-qty-items" placeholder="e.g. 20, 24"><small>If product descriptions are identical, use different Q/ITEM values.</small></label>
+            <label class="field"><span>Taken</span><input id="catalog-edit-taken" placeholder="e.g. 0"></label>
+            <label class="field"><span>R/QUANTITY</span><input id="catalog-edit-r-quantities" placeholder="e.g. 1460"></label>
+            <label class="field"><span>UOM/N</span><input id="catalog-edit-uom-ns" placeholder="e.g. 73"></label>
+            <label class="field"><span>UOM <i>*</i></span><select id="catalog-edit-unit" required></select></label>
+            <label class="field"><span>STS</span><input id="catalog-edit-statuses" placeholder="e.g. Active"></label>
+          </div>
+          <div class="form-actions"><span class="auth-status" id="catalog-edit-status" role="status" aria-live="polite"></span><div><button class="button button-quiet" type="button" id="catalog-edit-cancel">Cancel</button><button class="button button-primary" type="submit">Save product</button></div></div>
+        </form>
+        <form class="catalog-adjust-form panel" id="catalog-adjust-form" hidden>
+          <div class="panel-heading"><div><div><h2>Adjust product quantity</h2><p id="catalog-adjust-product-label"></p></div></div></div>
+          <div class="field-grid">
+            <label class="field"><span>Amount <i>*</i></span><input id="catalog-adjust-amount" type="number" min="0.01" step="any" required></label>
+            <label class="field"><span>Date and time <i>*</i></span><input id="catalog-adjust-date" type="datetime-local" required></label>
+            <label class="field" id="catalog-adjust-from-field"><span>From <i>*</i></span><select id="catalog-adjust-from" required></select></label>
+            <label class="field" id="catalog-adjust-other-from-field" hidden><span>Other source <i>*</i></span><input id="catalog-adjust-other-from" maxlength="120" placeholder="Enter source location"></label>
+            <label class="field" id="catalog-adjust-to-field"><span>To</span><input id="catalog-adjust-to" value="WH2/Warehouse 200k" readonly></label>
+            <label class="field field-wide"><span>Reason <i>*</i></span><input id="catalog-adjust-reason" maxlength="200" required></label>
+            <label class="field field-wide approval-request-field"><span><input id="catalog-adjust-request-approval" type="checkbox"> Request admin approval instead of changing stock now</span></label>
+          </div>
+          <div class="form-actions"><span class="auth-status" id="catalog-adjust-status" role="status" aria-live="polite"></span><div><button class="button button-quiet" type="button" id="catalog-adjust-cancel">Cancel</button><button class="button button-primary" id="catalog-adjust-submit" type="submit">Save adjustment</button></div></div>
+        </form>
+        <div class="table-card catalog-table-card"><div class="catalog-table-guide"><span class="catalog-table-guide-icon" aria-hidden="true">▦</span><span><strong>Warehouse inventory</strong><small>Hover over a row and click its arrow to show the action buttons.</small></span><span class="catalog-table-guide-count">Live catalog</span></div><div class="table-scroll"><table class="catalog-table"><thead><tr id="catalog-headings"></tr></thead><tbody id="catalog-products"></tbody></table></div><div class="catalog-results-footer"><span id="catalog-results-status" role="status" aria-live="polite"></span><nav class="catalog-page-controls" id="catalog-page-controls" aria-label="Catalog pages"><button class="table-pagination-arrow" type="button" id="catalog-page-first" aria-label="First page" title="First page">|‹</button><button class="table-pagination-arrow" type="button" id="catalog-page-previous" aria-label="Previous page" title="Previous page">‹</button><span class="table-pagination-status" id="catalog-page-status" aria-live="polite"></span><button class="table-pagination-arrow" type="button" id="catalog-page-next" aria-label="Next page" title="Next page">›</button><button class="table-pagination-arrow" type="button" id="catalog-page-last" aria-label="Last page" title="Last page">›|</button></nav></div><div class="empty-state" id="catalog-empty" hidden><span class="empty-icon">⌕</span><strong>No matching products</strong><span>Try a different product name, code, quantity, or unit.</span></div></div>
+      </section>
+
+      <section class="view" id="returned-tiles-view" aria-labelledby="returned-tiles-title">
+        <div class="page-heading">
+          <div><p class="eyebrow">BROKEN TILE RETURNS</p><h1 id="returned-tiles-title">Returned tiles</h1><p class="welcome-copy">Register returned broken tiles or import Excel history from this device. Records are saved to the shared workspace and do not change catalog stock.</p></div>
+          <div class="catalog-actions"><button class="button button-secondary" type="button" id="import-returned-tiles">Import Excel history</button><input id="returned-tiles-file" type="file" accept=".xls,.xlsx,.xlsm,application/vnd.ms-excel,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,application/vnd.ms-excel.sheet.macroEnabled.12" hidden></div>
+        </div>
+        <form class="panel returned-tile-form" id="returned-tile-form">
+          <div class="panel-heading"><div><h2 id="returned-tile-form-title">Register a returned tile</h2><p>Click a saved return row to load it here and make changes. Returned cartons and FIRI are recorded for history only.</p></div></div>
+          <div class="field-grid">
+            <label class="field"><span>Returned from <i>*</i></span><input id="return-customer" maxlength="160" required></label>
+            <label class="field"><span>Tile / product <i>*</i></span><input id="return-product" list="product-catalog" maxlength="200" required></label>
+            <label class="field"><span>Branch</span><input id="return-branch" list="returned-tile-branches" maxlength="80"></label>
+            <label class="field"><span>Cartons</span><input id="return-cartons" type="number" min="0" step="any" value="0" required></label>
+            <label class="field"><span>FIRI</span><input id="return-firi" type="number" min="0" step="any" value="0" required></label>
+            <fieldset class="returned-delivered-details">
+              <legend>Returned details</legend>
+              <label class="field"><span>Returned date and time</span><input id="return-delivered-date" type="datetime-local"></label>
+              <label class="field"><span>Returned driver</span><input id="return-driver" list="returned-tile-drivers" maxlength="120"></label>
+            </fieldset>
+            <fieldset class="returned-taken-details" hidden>
+              <legend>Taken details</legend>
+              <label class="field"><span>Taken by</span><input id="return-returned-by" maxlength="120"></label>
+              <label class="field"><span>Taken date and time</span><input id="return-date" type="datetime-local"></label>
+            </fieldset>
+          </div>
+          <div class="form-actions"><span class="auth-status" id="returned-tile-status" role="status" aria-live="polite"></span><div><button class="button button-quiet" id="cancel-returned-tile-edit" type="button" hidden>Cancel edit</button><button class="button button-primary" id="save-returned-tile" type="submit">Save return</button></div></div>
+        </form>
+        <div class="filter-bar"><label class="search-box"><span>⌕</span><input id="returned-tiles-search" type="search" placeholder="Search customer, product, branch, or driver" aria-label="Search returned tiles"></label><span class="item-count"><span id="returned-tiles-count">0</span> returns</span><button class="button button-secondary" type="button" id="export-returned-tiles">Export visible data</button></div>
+        <div class="table-card"><div class="table-scroll"><table class="returned-tiles-table"><thead><tr><th>RETURNED FROM</th><th>PRODUCT</th><th>BRANCH</th><th>DELIVERED DRIVER</th><th>DELIVERED DATE</th><th>CARTONS</th><th>FIRI</th><th>TAKEN DATE</th><th>TAKEN BY</th><th>USER CREATED</th></tr><tr class="returned-tiles-column-filters"><th><input type="search" data-returned-tile-filter="0" placeholder="Search" aria-label="Search returned from"></th><th><input type="search" data-returned-tile-filter="1" placeholder="Search" aria-label="Search product"></th><th><input type="search" data-returned-tile-filter="2" placeholder="Search" aria-label="Search branch"></th><th><input type="search" data-returned-tile-filter="3" placeholder="Search" aria-label="Search delivered driver"></th><th><input type="search" data-returned-tile-filter="4" placeholder="Search delivered date" aria-label="Search delivered date"></th><th><input type="search" data-returned-tile-filter="5" placeholder="Search" aria-label="Search cartons"></th><th><input type="search" data-returned-tile-filter="6" placeholder="Search" aria-label="Search FIRI"></th><th><input type="search" data-returned-tile-filter="7" placeholder="Search" aria-label="Search taken date"></th><th><input type="search" data-returned-tile-filter="8" placeholder="Search" aria-label="Search taken by"></th><th><input type="search" data-returned-tile-filter="9" placeholder="Search user created"></th></tr></thead><tbody id="returned-tiles"></tbody></table></div><div class="empty-state" id="returned-tiles-empty"><span class="empty-icon">↩</span><strong>No returned tiles yet</strong><span>Register a return or import the existing Excel history.</span></div></div>
+        <p class="auth-status" id="returned-tiles-import-status" role="status" aria-live="polite" hidden></p>
+      </section>
+
+      <section class="view" id="history-view" aria-labelledby="history-title">
+        <div class="page-heading"><div><p class="eyebrow">WORKSPACE AUDIT TRAIL</p><h1 id="history-title">User activity log</h1><p class="welcome-copy">Review who created or edited orders and returned tiles.</p></div><button class="button button-secondary" type="button" id="history-show-all">Show all activity</button></div>
+        <div class="filter-bar"><label class="search-box"><span>⌕</span><input id="history-search" type="search" placeholder="Search order, customer, or activity" aria-label="Search order history"></label><span id="history-filter-label" class="history-filter-label"></span></div>
+        <div class="table-card"><div class="table-scroll"><table><thead><tr><th>WHEN</th><th>USER</th><th>ORDER</th><th>CUSTOMER</th><th>ACTIVITY</th></tr></thead><tbody id="order-history"></tbody></table></div><div class="empty-state" id="history-empty"><span class="empty-icon">◷</span><strong>No history yet</strong><span>Order activity will appear here.</span></div></div>
+      </section>
+
+      <section class="view" id="notifications-view" aria-labelledby="notifications-title">
+        <div class="page-heading"><div><p class="eyebrow">WORKSPACE UPDATES</p><h1 id="notifications-title">Notifications</h1><p class="welcome-copy">Order creation, updates, and orders marked in progress appear here.</p></div><button class="button button-secondary" type="button" id="notifications-mark-read">Mark all as read</button></div>
+        <div class="table-card"><div class="table-scroll"><table><thead><tr><th>WHEN</th><th>UPDATE</th><th>ORDER</th><th>CUSTOMER</th><th>USER</th></tr></thead><tbody id="notifications-list"></tbody></table></div><div class="empty-state" id="notifications-empty"><span class="empty-icon">♧</span><strong>No notifications</strong><span>Order updates will appear here.</span></div></div>
+      </section>
+
+      <section class="view" id="messages-view" aria-labelledby="messages-title">
+        <div class="page-heading">
+          <div><p class="eyebrow">PRIVATE WORKSPACE MESSAGES</p><h1 id="messages-title">Messages</h1><p class="welcome-copy" id="messages-description">Read messages sent to your account. The latest 100 messages are shown.</p></div>
+          <div class="message-inbox-actions"><button class="button button-secondary" type="button" id="messages-refresh">Refresh</button><button class="button button-secondary" type="button" id="messages-mark-read">Mark all as read</button></div>
+        </div>
+        <p class="auth-status" id="messages-status" role="status" aria-live="polite"></p>
+        <div class="workspace-message-list" id="workspace-messages-list"></div>
+        <div class="empty-state" id="messages-empty" hidden><span class="empty-icon">✉</span><strong>No messages yet</strong><span>Messages from your Full Admin will appear here.</span></div>
+        <section class="panel sent-messages-panel" id="sent-messages-panel" aria-labelledby="sent-messages-title" hidden>
+          <div class="panel-heading"><div><h2 id="sent-messages-title">Sent messages</h2><p>Your latest 100 sent messages, with recipient names and read counts.</p></div></div>
+          <p class="auth-status" id="sent-messages-status" role="status" aria-live="polite"></p>
+          <div class="workspace-message-list" id="sent-workspace-messages-list"></div>
+          <div class="empty-state" id="sent-messages-empty" hidden><span class="empty-icon">✉</span><strong>No sent messages yet</strong><span>Messages you send will appear here.</span></div>
+        </section>
+      </section>
+
+      <section class="view" id="reports-view" aria-labelledby="reports-title">
+        <div class="page-heading"><div><p class="eyebrow">WORKSPACE REPORTS</p><h1 id="reports-title">Reports</h1><p class="welcome-copy">Summarize orders, transfers, returns, and quantities by date, product, or branch.</p></div><button class="button button-secondary" type="button" id="export-report">Export Excel</button></div>
+        <div class="report-filters panel">
+          <label class="field"><span>From date and time</span><input id="report-date-from" type="datetime-local"></label>
+          <label class="field"><span>To date and time</span><input id="report-date-to" type="datetime-local"></label>
+          <label class="field"><span>Product contains</span><input id="report-product-filter" type="search" placeholder="Any product"></label>
+          <label class="field"><span>Branch contains</span><input id="report-branch-filter" type="search" placeholder="Any branch"></label>
+          <button class="button button-secondary" type="button" id="report-clear-filters">Clear filters</button>
+        </div>
+        <div class="report-summary-grid">
+          <article class="stat-card"><span class="stat-label">ORDERS</span><strong id="report-order-count">0</strong></article>
+          <article class="stat-card"><span class="stat-label">TRANSFERS</span><strong id="report-transfer-count">0</strong></article>
+          <article class="stat-card"><span class="stat-label">RETURNS</span><strong id="report-return-count">0</strong></article>
+          <article class="stat-card"><span class="stat-label">ORDERED QTY</span><strong id="report-ordered-quantity">0</strong></article>
+          <article class="stat-card"><span class="stat-label">RETURNED CARTONS / FIRI</span><strong id="report-returned-quantity">0 / 0</strong></article>
+        </div>
+        <form class="panel scheduled-report-settings" id="scheduled-report-form">
+          <div class="panel-heading"><div><h2>Scheduled report summaries</h2><p>Show a daily or weekly summary while the app is open, or when a workspace member next opens it after the interval.</p></div></div>
+          <label class="field"><span>Schedule</span><select id="scheduled-report-frequency"><option value="off">Off</option><option value="daily">Daily</option><option value="weekly">Weekly</option></select></label>
+          <button class="button button-secondary" type="submit">Save schedule</button>
+          <p id="scheduled-report-status" class="auth-status" role="status" aria-live="polite"></p>
+        </form>
+        <div class="table-card"><div class="table-scroll"><table><thead><tr><th>TYPE</th><th>DATE</th><th>REFERENCE</th><th>BRANCH</th><th>PRODUCT</th><th>QUANTITY</th><th>UNIT</th></tr></thead><tbody id="report-rows"></tbody></table></div><div class="empty-state" id="reports-empty"><span class="empty-icon">▥</span><strong>No report data</strong><span>Try changing the date, product, or branch filters.</span></div></div>
+      </section>
+
+      <section class="view" id="transfer-history-view" aria-labelledby="transfer-history-title">
+        <div class="page-heading"><div><p class="eyebrow">WAREHOUSE QUANTITY AUDIT</p><h1 id="transfer-history-title">Transfer history</h1><p class="welcome-copy">See how every saved transfer changed the product quantities.</p></div></div>
+        <div class="filter-bar"><label class="search-box"><span>⌕</span><input id="transfer-history-search" type="search" placeholder="Search transfer, product, or customer" aria-label="Search transfer history"></label><label class="date-filter-field">DATE / TIME<input id="transfer-history-date" type="datetime-local" aria-label="Filter transfer history by date and time"></label><button class="button button-quiet" type="button" id="transfer-history-clear-date">Clear date</button></div>
+        <div class="table-card"><div class="table-scroll"><table><thead><tr><th>WHEN</th><th>TRANSFER</th><th>CUSTOMER</th><th>PRODUCT ID</th><th>ORDERED</th><th>TAKEN</th><th>R/QUANTITY</th><th>UOM/N</th><th>STS</th><th><span class="sr-only">Actions</span></th></tr></thead><tbody id="transfer-history"></tbody></table></div><div class="empty-state" id="transfer-history-empty"><span class="empty-icon">↔</span><strong>No transfer history yet</strong><span>Saved transfers that update catalog quantities will appear here.</span></div></div>
+      </section>
+
+      <section class="view" id="item-history-view" aria-labelledby="item-history-title">
+        <div class="page-heading"><div><p class="eyebrow">PRODUCT ACTIVITY</p><h1 id="item-history-title">Item history</h1><p class="welcome-copy">Review transfers, returned tiles, quantity adjustments, and catalog edits for each item.</p></div></div>
+        <div class="filter-bar"><label class="search-box"><span>⌕</span><input id="item-history-search" type="search" placeholder="Search reference, product, customer, or branch" aria-label="Search item history"></label></div>
+        <div class="table-card"><div class="table-scroll"><table><thead><tr><th>DATE / TIME</th><th>REFERENCE</th><th>PRODUCT</th><th>FROM</th><th>TO</th><th>QUANTITY / CHANGE</th><th>UNIT</th><th>CHANGED BY</th><th><span class="sr-only">Actions</span></th></tr></thead><tbody id="item-history"></tbody></table></div><div class="empty-state" id="item-history-empty"><span class="empty-icon">▤</span><strong>No item history yet</strong><span>Saved transfer items will appear here.</span></div></div>
+      </section>
+
+      <section class="view" id="product-uploads-view" aria-labelledby="product-uploads-title">
+        <div class="page-heading">
+          <div><p class="eyebrow">CATALOG IMPORTS</p><h1 id="product-uploads-title">Excel upload history</h1><p class="welcome-copy">Review every product line from each successful Excel upload, including the quantity added to stock.</p></div>
+          <div class="catalog-upload-actions"><span class="item-count" id="catalog-upload-count">0 uploads</span><button class="button button-secondary" id="catalog-upload-print-selected" type="button" disabled>Print selected upload</button><button class="button button-secondary" id="catalog-upload-print-all" type="button" disabled>Print all uploads</button></div>
+        </div>
+        <div class="filter-bar"><label class="field catalog-upload-select-field"><span>Select upload</span><select id="catalog-upload-batch-select" disabled></select></label><span class="history-filter-label" id="catalog-upload-batch-summary"></span></div>
+        <div class="table-card"><div class="table-scroll"><table><thead><tr><th>PRODUCT</th><th>QTY IN FILE</th><th>QTY ADDED</th><th>Q/ITEM</th><th>UNIT</th><th>RESULT</th></tr></thead><tbody id="catalog-upload-items"></tbody></table></div><div class="empty-state" id="catalog-upload-empty"><span class="empty-icon">⇧</span><strong>No Excel uploads yet</strong><span>Successful product uploads for this location will appear here.</span></div></div>
+        <section id="catalog-upload-print-view" hidden aria-hidden="true"></section>
+      </section>
+
+      <section class="view" id="users-view" aria-labelledby="users-title">
+        <div class="page-heading"><div><p class="eyebrow">WORKSPACE ACCESS</p><h1 id="users-title">Users</h1><p class="welcome-copy">Assign branch admins, staff, and drivers to a location. Only the Full Admin can access every branch and manage users.</p></div><button class="button button-secondary" type="button" id="users-refresh">Refresh users</button></div>
+        <div class="builder-layout users-layout">
+          <section class="panel" aria-labelledby="user-form-title">
+            <div class="panel-heading"><div><h2 id="user-form-title">Create a user</h2><p id="user-form-help">Set an initial password, then share it with the user securely.</p></div></div>
+            <form id="user-form">
+              <input id="managed-user-id" type="hidden">
+              <label class="field">Username
+                <input class="item-input" id="managed-user-name" type="text" maxlength="120" autocomplete="name" required>
+              </label>
+              <label class="field">Email
+                <input class="item-input" id="managed-user-email" type="email" maxlength="254" autocomplete="email" required>
+              </label>
+              <div id="managed-user-password-fields">
+                <label class="field">Initial password
+                  <input class="item-input" id="managed-user-password" type="password" minlength="8" autocomplete="new-password" required>
+                </label>
+                <label class="field">Confirm initial password
+                  <input class="item-input" id="managed-user-password-confirm" type="password" minlength="8" autocomplete="new-password" required>
+                </label>
+                <p class="auth-copy">The password is sent securely to Supabase Auth and is never saved in the workspace tables.</p>
+              </div>
+              <label class="field" id="managed-user-role-field">Role
+                <select class="item-input" id="managed-user-role">
+                  <option value="staff">Staff</option>
+                  <option value="driver">Driver — assigned orders only</option>
+                  <option value="admin">Admin — assigned branch</option>
+                  <option value="owner">Full Admin</option>
+                </select>
+              </label>
+              <label class="field" id="managed-user-location-field">Assign to branch / location
+                <select class="item-input" id="managed-user-location" required></select>
+              </label>
+              <label class="field" id="managed-user-driver-field" hidden>Linked driver
+                <select class="item-input" id="managed-user-driver">
+                  <option value="">Choose a saved driver</option>
+                </select>
+              </label>
+              <p class="auth-copy" id="user-role-help">Admin, staff, and driver accounts are assigned to one branch. Branch admins can manage branch data but not users; the Full Admin can access all branches and manage users.</p>
+              <div class="form-actions"><div><button class="button button-primary" id="save-managed-user" type="submit">Create user</button><button class="button button-quiet" id="cancel-user-edit" type="button" hidden>Cancel</button></div></div>
+              <p class="auth-status" id="users-status" role="status" aria-live="polite"></p>
+            </form>
+          </section>
+          <section class="panel users-list-panel" aria-labelledby="workspace-users-heading">
+            <div class="panel-heading"><div><h2 id="workspace-users-heading">Workspace users</h2><p>Inactive users can no longer sign in; their records remain available.</p></div></div>
+            <section class="panel workspace-permissions" aria-labelledby="workspace-permissions-title">
+              <div class="panel-heading"><div><h3 id="workspace-permissions-title">Workspace permissions</h3><p>Select a role and user, then choose the pages and actions they can access. Full Admin-only permissions and branch/driver data boundaries cannot be overridden. Users must reload for newly granted access to appear.</p></div></div>
+              <div class="workspace-permission-selectors">
+                <label class="field">Role
+                  <select class="item-input" id="workspace-permission-role">
+                    <option value="admin">Admin</option>
+                    <option value="staff">Staff</option>
+                    <option value="driver">Driver</option>
+                  </select>
+                </label>
+                <label class="field">User
+                  <select class="item-input" id="workspace-permission-user" disabled>
+                    <option value="">Choose a user</option>
+                  </select>
+                </label>
+              </div>
+              <div id="workspace-permission-options" class="workspace-permission-options" aria-live="polite">
+                <p class="auth-copy">Choose a role and user to edit permissions.</p>
+              </div>
+              <div class="workspace-permission-actions">
+                <button class="button button-primary" type="button" id="save-workspace-permissions" disabled>Save permissions</button>
+                <button class="button button-secondary" type="button" id="reset-workspace-permissions" disabled>Restore role defaults</button>
+                <span id="workspace-permission-status" role="status" aria-live="polite"></span>
+              </div>
+            </section>
+            <section class="panel workspace-message-compose" aria-labelledby="workspace-message-compose-title">
+              <div class="panel-heading"><div><h3 id="workspace-message-compose-title">Send a message</h3><p>Send an in-app message to all active users or selected users. Recipients can read it in Messages.</p></div></div>
+              <label class="field">Recipients
+                <select class="item-input" id="workspace-message-audience">
+                  <option value="all">All active users</option>
+                  <option value="selected">Selected users</option>
+                </select>
+              </label>
+              <label class="field">Message
+                <textarea class="item-input" id="workspace-message-body" maxlength="2000" rows="4" placeholder="Write your message…" required></textarea>
+              </label>
+              <div class="form-actions"><button class="button button-primary" type="button" id="send-workspace-message">Send message</button><span id="workspace-message-send-status" role="status" aria-live="polite"></span></div>
+            </section>
+            <div class="table-scroll"><table><thead><tr><th><label class="sr-only" for="select-all-message-users">Select all active message recipients</label><input id="select-all-message-users" type="checkbox" aria-label="Select all active message recipients"></th><th>USERNAME</th><th>EMAIL</th><th>ROLE</th><th>LOCATION</th><th>LINKED DRIVER</th><th>STATUS</th><th>LAST SIGN-IN</th><th><span class="sr-only">Actions</span></th></tr></thead><tbody id="workspace-users"></tbody></table></div>
+            <div class="empty-state" id="users-empty" hidden><strong>No workspace users found</strong><span>Create a user to get started.</span></div>
+          </section>
+        </div>
+      </section>
+
+      <section class="view" id="profile-view" aria-labelledby="profile-title">
+        <div class="page-heading"><div><p class="eyebrow">YOUR ACCOUNT</p><h1 id="profile-title">Profile and password</h1><p class="welcome-copy">Update your username, profile photo, or password.</p></div></div>
+        <section class="panel profile-panel" aria-labelledby="profile-form-title">
+          <div class="panel-heading"><div><h2 id="profile-form-title">Your profile</h2><p>Profile photos are publicly readable; do not upload private images.</p></div></div>
+          <form id="profile-form">
+            <label class="field">Username
+              <input class="item-input" id="profile-username" type="text" maxlength="120" autocomplete="name" required>
+            </label>
+            <label class="field">Profile photo
+              <input class="item-input" id="profile-avatar-file" type="file" accept="image/png,image/jpeg,image/webp">
+            </label>
+            <img class="profile-avatar-preview" id="profile-avatar-preview" alt="Profile photo preview" hidden>
+            <p class="auth-copy">PNG, JPEG, or WebP; maximum 2 MB.</p>
+            <label class="field">New password (leave blank to keep your current password)
+              <input class="item-input" id="profile-password" type="password" autocomplete="new-password" minlength="8">
+            </label>
+            <label class="field">Confirm new password
+              <input class="item-input" id="profile-password-confirm" type="password" autocomplete="new-password" minlength="8">
+            </label>
+            <div class="form-actions"><div><button class="button button-primary" id="save-profile" type="submit">Save profile</button><button class="button button-quiet" id="profile-cancel" type="button">Cancel</button></div></div>
+            <p class="auth-status" id="profile-status" role="status" aria-live="polite"></p>
+          </form>
+        </section>
+      </section>
+
+      <section class="view" id="new-order-view" aria-labelledby="order-form-title">
+        <div class="page-heading form-page-heading"><div><p class="eyebrow">ORDER BUILDER <span class="heading-dot">·</span> <span id="order-id-label">NEW ORDER</span></p><h1 id="order-form-title">Create an order</h1><p class="welcome-copy">Fill in the details below, then preview and print your order.</p></div><div class="order-navigation"><button class="button button-secondary" type="button" id="upload-order-pdf-form">Upload order PDF</button><button class="button button-quiet" type="button" id="previous-order" aria-label="Open previous order" hidden>← Previous</button><button class="button button-quiet" type="button" id="next-order" aria-label="Open next order" hidden>Next →</button><button class="button button-quiet" type="button" data-action="cancel-order">← Back to overview</button></div></div>
+        <form id="order-form">
+          <div class="builder-layout">
+            <div class="builder-main">
+              <article class="panel">
+                <div class="panel-heading"><div><span class="step-number">01</span><div><h2>Order details</h2><p>Who is this order for?</p></div></div><span class="panel-required">* Required</span></div>
+                <div class="field-grid">
+                  <label class="field field-wide"><span>Customer / company <i>*</i></span><input name="customer" required maxlength="100" placeholder="e.g. Ansax Construction Co"></label>
+                  <label class="field"><span>Branch</span><input name="branch" maxlength="80" placeholder="Branch name"></label>
+                  <input name="category" id="category-select" type="hidden" value="Tiles &amp; marble">
+                  <label class="field"><span>Transfer ID</span><input name="transferId" maxlength="50" placeholder="e.g. JJY/INT/10024"></label>
+                  <label class="field"><span>Order date and time <i>*</i></span><input name="date" id="order-date" type="datetime-local" required></label>
+                  <div class="field"><label for="order-driver">Delivered by</label><div class="driver-autocomplete"><input name="driver" id="order-driver" maxlength="80" placeholder="Enter or select a driver" autocomplete="off" aria-autocomplete="list" aria-controls="saved-driver-options" aria-expanded="false"><div id="saved-driver-options" class="driver-suggestions" role="listbox" aria-label="Saved drivers" hidden></div></div><label for="driver-phone">Phone number</label><input name="driverPhone" id="driver-phone" type="tel" maxlength="30" placeholder="Driver phone number"></div>
+                  <details class="field-wide drivers-manager">
+                    <summary>Drivers</summary>
+                    <p>Save driver names and phone numbers for quick use in future orders.</p>
+                    <div class="drivers-manager-fields">
+                      <label class="field"><span>Driver name</span><input id="saved-driver-name" maxlength="80" placeholder="e.g. Ahmed Gurey"></label>
+                      <label class="field"><span>Phone number</span><input id="saved-driver-phone" type="tel" maxlength="30" placeholder="063…" inputmode="numeric" autocomplete="tel"></label>
+                    </div>
+                    <div class="drivers-manager-actions"><button class="button button-secondary" type="button" id="save-driver">Save driver</button><span id="drivers-status" role="status" aria-live="polite"></span></div>
+                  </details>
+                  <label class="field"><span>Created by</span><select name="preparedBy" id="order-created-by"></select><small id="created-by-status" role="status" aria-live="polite"></small></label>
+                  <label class="field field-wide"><span>Notes</span><textarea name="notes" rows="2" maxlength="250" placeholder="Add delivery instructions or other details"></textarea></label>
+                  <label class="field field-wide order-priority-field"><span><input id="order-priority" type="checkbox"> Priority transfer</span><small>Priority transfers appear first and are highlighted in the driver's queue.</small></label>
+                </div>
+              </article>
+              <article class="panel converter-panel" id="converter-panel" hidden>
+                <div class="panel-heading"><div><span class="step-number">↔</span><div><h2>Area converter</h2><p>Enter square meters to calculate the matching product units.</p></div></div></div>
+                <div class="converter-controls">
+                  <label class="field"><span>Calculator <i>*</i></span><select id="converter-mode">
+                    <option value="tile-40-normal">40 × 40 — Normal</option>
+                    <option value="tile-40-outdoor">40 × 40 — Outdoor</option>
+                    <option value="tile-40-new">40 × 40 — New</option>
+                    <option value="tile-30-30">30 × 30</option>
+                    <option value="tile-30-45">30 × 45 — Normal</option>
+                    <option value="tile-30-45-88">30 × 45 — 88 CRT</option>
+                    <option value="tile-30-60-marble">30 × 60 — Marble</option>
+                    <option value="tile-30-60-other">30 × 60 — Other</option>
+                    <option value="tile-60-60-porcelain">60 × 60 — Porcelain</option>
+                    <option value="tile-60-60-46-crt">60 × 60 — Porcelain 46 CRT</option>
+                    <option value="tile-60-60-ceramic">60 × 60 — Ceramic</option>
+                    <option value="tile-60-60-thick">60 × 60 — High thickness</option>
+                    <option value="tile-60-60-outdoor">60 × 60 — Outdoor</option>
+                    <option value="tile-60-120-large">60 × 120 — Large</option>
+                    <option value="tile-60-120-small">60 × 120 — Small</option>
+                    <option value="tile-20-120">20 × 120</option>
+                    <option value="tile-37-25">37 × 25</option>
+                    <option value="gypsum-caag">Gypsum — Caag</option>
+                    <option value="gypsum-saafi">Gypsum — Saafi</option>
+                  </select></label>
+                  <label class="field"><span>Area (m²) <i>*</i></span><input id="converter-area" type="number" min="0.01" step="any" placeholder="Enter meters"></label>
+                </div>
+                <div class="converter-results" id="converter-results" aria-live="polite">
+                  <div class="converter-empty">Enter an area to see the converted quantities.</div>
+                </div>
+                <button class="button button-secondary converter-add" type="button" id="add-conversion" disabled>Add converted items to order</button>
+              </article>
+
+              <article class="panel items-panel">
+                <div class="panel-heading"><div><span class="step-number">02</span><div><h2>Order items</h2><p>Choose from <span id="catalog-count"></span> warehouse products or type a custom item.</p></div></div><button class="button button-secondary converter-toggle" id="toggle-converter" type="button" aria-expanded="false">Use area converter</button><span class="item-count" id="item-count">0 items</span></div>
+                <div class="items-table-wrap"><table class="items-table"><thead><tr><th class="item-number-col">#</th><th>PRODUCT / DESCRIPTION</th><th class="quantity-heading">QUANTITIES &amp; UNITS</th><th></th></tr></thead><tbody id="items-body"></tbody></table></div>
+                <button class="add-item-button" type="button" id="add-item"><span>＋</span> Add an item</button>
+              </article>
+              <div class="form-actions"><span class="save-hint"><span class="save-check">✓</span> Your order is saved in this browser.</span><div><button class="button button-quiet" type="button" id="print-order">Preview</button><button class="button button-secondary" type="button" data-action="cancel-order">Cancel</button><button class="button button-primary" type="submit"><span class="button-plus">✓</span> Save order</button></div></div>
+            </div>
+            <aside class="builder-aside">
+              <article class="preview-card">
+                <div class="preview-top"><div><span class="preview-label">LIVE PREVIEW</span><h2>Order form</h2></div></div>
+                <div class="preview-divider"></div>
+                <div class="preview-business"><div class="document-brand-lockup"><img class="preview-logo" src="shaafici-wordmark-light.png" alt="SHAAFICI"><strong class="brand-location-label" id="preview-brand-location"></strong></div></div>
+                <div class="preview-order-meta"><div><span>ORDER NO.</span><strong id="preview-id">AG-NEW</strong></div><div><span>DATE</span><strong id="preview-date">—</strong></div></div>
+                <div class="preview-customer"><span>CUSTOMER</span><strong id="preview-customer">Customer name</strong><small id="preview-transfer-id">Transfer ID: —</small></div>
+                <div class="preview-contact"><div><span>BRANCH</span><strong id="preview-branch">—</strong></div><div><span>DELIVERED BY</span><strong id="preview-driver">—</strong><small id="preview-driver-phone"></small></div></div>
+                <div class="preview-items" id="preview-items"><div class="preview-empty">Your items will appear here.</div></div>
+                <div class="preview-notes" id="preview-notes"></div>
+                <div class="preview-created-by"><span>CREATED BY</span><strong id="preview-created-by">Ahmed Gurey</strong></div>
+              </article>
+              <div class="tip-card"><span class="tip-icon">✦</span><div><strong>Quick tip</strong><p>Preview your order first, then choose Print now when it looks right.</p></div></div>
+            </aside>
+          </div>
+        </form>
+      </section>
+
+      <section class="view" id="drivers-view" aria-labelledby="drivers-title">
+        <div class="page-heading"><div><p class="eyebrow">WORKSPACE MANAGEMENT</p><h1 id="drivers-title">Drivers</h1><p class="welcome-copy">Browse saved drivers and review their orders.</p></div><div class="drivers-page-actions"><button class="button button-primary" id="show-shaafici-drivers" type="button" aria-controls="shaafici-driver-panel" aria-expanded="false">Taken Transfers by each Driver</button><button class="button button-secondary" id="show-driver-order-totals" type="button" aria-controls="driver-order-totals-panel" aria-expanded="false" hidden>Total Orders by Each Driver</button></div></div>
+        <div class="builder-layout drivers-layout">
+          <section class="panel drivers-directory-panel" aria-labelledby="drivers-directory-title">
+            <div class="panel-heading"><div><h2 id="drivers-directory-title">Saved drivers</h2><p id="drivers-directory-count">No drivers saved yet.</p><p>Shared across branches. The Full Admin can edit or delete drivers.</p></div><button class="button button-secondary" id="toggle-driver-directory" type="button" aria-expanded="false">View drivers</button></div>
+            <label class="search-box drivers-directory-search" id="drivers-directory-search-wrap" hidden>
+              <span aria-hidden="true">⌕</span>
+              <input id="drivers-directory-search" type="search" aria-label="Search drivers by name or phone number" placeholder="Search by name or phone number" autocomplete="off">
+            </label>
+            <div class="table-card" id="drivers-directory-table" hidden>
+              <div class="table-scroll"><table><thead><tr><th>DRIVER</th><th>PHONE NUMBER</th><th id="drivers-directory-actions-header" hidden>ACTIONS</th></tr></thead><tbody id="drivers-directory-list"></tbody></table></div>
+            </div>
+            <div class="empty-state" id="drivers-directory-empty"><strong>No drivers saved yet</strong><span>Save a driver from an order form to make them available here.</span></div>
+          </section>
+        </div>
+        <section class="panel driver-order-totals-panel" id="driver-order-totals-panel" aria-labelledby="driver-order-totals-title" hidden>
+          <div class="panel-heading"><div><h2 id="driver-order-totals-title">Total orders by each driver</h2><p id="driver-order-totals-description">Order totals for the selected year. Visible to the Full Admin only.</p></div></div>
+          <div class="driver-order-total-stats" aria-label="Driver order summary">
+            <article><span>Drivers</span><strong id="driver-order-total-drivers">—</strong><small>In the shared directory</small></article>
+            <article><span>Assigned orders</span><strong id="driver-order-total-orders">—</strong><small>Across all branches</small></article>
+            <article><span>Busiest branch</span><strong id="driver-order-total-top-branch">—</strong><small id="driver-order-total-top-branch-count">All non-deleted orders</small></article>
+          </div>
+          <div class="driver-analytics-grid" id="driver-order-charts" aria-label="Order activity charts">
+            <article class="analytics-card driver-analytics-card">
+              <div class="analytics-card-heading"><h3>Orders by branch</h3><span>Selected year</span></div>
+              <ol class="analytics-list" id="driver-orders-by-branch" aria-label="Order counts for each branch"></ol>
+              <p class="analytics-empty" id="driver-orders-by-branch-empty" hidden></p>
+            </article>
+            <article class="analytics-card driver-analytics-card">
+              <div class="analytics-card-heading"><h3>Most effective drivers</h3><span>Top 10 for selected year</span></div>
+              <ol class="analytics-list" id="driver-orders-by-driver" aria-label="Top drivers by assigned order count"></ol>
+              <p class="analytics-empty" id="driver-orders-by-driver-empty" hidden></p>
+            </article>
+          </div>
+          <div class="driver-order-totals-toolbar">
+            <label class="search-box" for="driver-order-totals-search"><span aria-hidden="true">⌕</span><input id="driver-order-totals-search" type="search" placeholder="Search driver or phone" autocomplete="off"></label>
+            <label class="driver-order-totals-sort"><span>Sort by</span><select id="driver-order-totals-sort"></select></label>
+            <button class="button button-secondary" id="export-driver-order-totals" type="button">Export Excel</button>
+          </div>
+          <div class="table-card" id="driver-order-totals-table">
+            <div class="table-scroll"><table><thead><tr id="driver-order-totals-header"></tr></thead><tbody id="driver-order-totals-list"></tbody></table></div>
+          </div>
+          <div class="empty-state" id="driver-order-totals-empty" hidden><strong id="driver-order-totals-empty-title">No drivers saved yet</strong><span id="driver-order-totals-empty-message">Save a driver from an order form to see their order totals.</span></div>
+        </section>
+        <section class="panel shaafici-driver-panel" id="shaafici-driver-panel" aria-labelledby="shaafici-driver-panel-title" hidden>
+          <div class="panel-heading"><div><h2 id="shaafici-driver-panel-title">SHAAFICI Drivers</h2><p id="shaafici-driver-panel-description">Select a driver to review their orders one at a time.</p></div></div>
+          <article class="analytics-card driver-analytics-card driver-rank-card" id="shaafici-driver-rank" role="status" aria-live="polite" hidden>
+            <div class="analytics-card-heading">
+              <div class="driver-rank-title">
+                <span class="driver-rank-icon" aria-hidden="true">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" focusable="false">
+                    <circle cx="12" cy="8" r="5"></circle>
+                    <path d="m8.5 12-1 8 4.5-2.5 4.5 2.5-1-8"></path>
+                  </svg>
+                </span>
+                <div>
+                  <h3>Your driver ranking</h3>
+                  <span class="driver-rank-period">All-time · assigned orders</span>
+                </div>
+              </div>
+            </div>
+            <div class="driver-rank-score">
+              <img class="driver-rank-profile-avatar" id="shaafici-driver-rank-avatar" alt="Your profile photo" hidden>
+              <span class="driver-rank-overline">YOUR POSITION</span>
+              <p class="driver-rank-position is-loading" id="shaafici-driver-rank-position">Loading…</p>
+            </div>
+            <p class="driver-rank-congratulations" id="shaafici-driver-rank-congratulations"></p>
+            <section class="driver-rank-peers" id="shaafici-driver-rank-peers" aria-label="Other top-ranked signed-in drivers" hidden>
+              <div class="driver-rank-peers-heading"><h4>Other top drivers</h4><span>Signed-in drivers</span></div>
+              <ol class="driver-rank-peers-list" id="shaafici-driver-rank-peers-list"></ol>
+            </section>
+          </article>
+          <div class="driver-delivery-summary" aria-label="Delivery totals">
+            <button id="shaafici-summary-assigned-card" type="button" data-driver-delivery-filter="all" aria-controls="shaafici-driver-delivery-list" aria-pressed="false" title="Show all assigned transfers"><strong id="shaafici-summary-assigned">0</strong><span>Assigned</span></button>
+            <button id="shaafici-summary-delivered-card" type="button" data-driver-delivery-filter="delivered" aria-controls="shaafici-driver-delivery-list" aria-pressed="false" title="Show delivered transfers"><strong id="shaafici-summary-delivered">0</strong><span>Delivered</span></button>
+            <button id="shaafici-summary-awaiting-card" type="button" data-driver-delivery-filter="awaiting" aria-controls="shaafici-driver-delivery-list" aria-pressed="false" title="Show transfers awaiting approval"><strong id="shaafici-summary-awaiting">0</strong><span>Awaiting approval</span></button>
+            <button class="driver-delivery-summary-not-delivered" id="shaafici-summary-not-delivered-card" type="button" data-driver-delivery-filter="not-delivered" aria-controls="shaafici-driver-delivery-list" aria-pressed="false" title="Show not delivered transfers"><strong id="shaafici-summary-not-delivered">0</strong><span>Not delivered</span></button>
+          </div>
+          <section class="driver-analytics-grid" id="shaafici-driver-activity" aria-label="Driver activity charts" hidden>
+            <article class="analytics-card driver-analytics-card">
+              <div class="analytics-card-heading"><h3>Branches worked most</h3><span>Assigned transfers</span></div>
+              <ol class="analytics-list" id="shaafici-driver-branch-chart"></ol>
+              <p class="analytics-empty" id="shaafici-driver-branch-empty" hidden>No branch activity in this period.</p>
+            </article>
+            <article class="analytics-card driver-analytics-card">
+              <div class="analytics-card-heading"><h3>Daily activity</h3><span>Busiest dates · assigned transfers</span></div>
+              <ol class="analytics-list" id="shaafici-driver-day-chart"></ol>
+              <p class="analytics-empty" id="shaafici-driver-day-empty" hidden>No daily activity in this period.</p>
+            </article>
+          </section>
+          <div class="drivers-order-browser">
+            <section class="driver-chooser-panel" id="shaafici-driver-chooser" aria-label="Driver filters and selection">
+              <div class="driver-period-controls">
+                <label class="driver-period-field"><span>COUNT BY</span><select id="shaafici-driver-period"><option value="all">All time</option><option value="day">Day</option><option value="week">Week</option><option value="month">Month</option><option value="year">Year</option></select></label>
+                <label class="driver-period-field"><span>REFERENCE DATE AND TIME</span><input id="shaafici-driver-date" type="datetime-local" disabled></label>
+              </div>
+              <p class="driver-period-summary" id="shaafici-driver-period-summary">All time</p>
+              <label class="search-box shaafici-driver-search" id="shaafici-driver-search-wrap">
+                <span aria-hidden="true">⌕</span>
+                <input id="shaafici-driver-search" type="search" aria-label="Search drivers by name or phone number" placeholder="Search by name or phone number" autocomplete="off">
+              </label>
+              <div class="shaafici-driver-options" id="shaafici-driver-options"></div>
+              <div class="empty-state" id="shaafici-driver-options-empty" hidden><strong>No saved drivers</strong><span>No drivers are available yet.</span></div>
+            </section>
+            <section class="driver-order-panel" aria-live="polite">
+              <div class="empty-state" id="shaafici-driver-order-empty">Choose a driver to see their orders.</div>
+              <div id="shaafici-driver-order-details" hidden>
+                <div class="panel-heading"><div><h2 id="shaafici-driver-order-title">Driver orders</h2><p id="shaafici-driver-order-count"></p></div></div>
+                <div id="shaafici-driver-selected-order">
+                  <div class="driver-order-summary">
+                    <div><span>ORDER</span><strong id="shaafici-order-number">—</strong></div>
+                    <div><span>DATE</span><strong id="shaafici-order-date">—</strong></div>
+                    <div><span>CUSTOMER</span><strong id="shaafici-order-customer">—</strong></div>
+                    <div><span>BRANCH</span><strong id="shaafici-order-branch">—</strong></div>
+                    <div><span>TRANSFER ID</span><strong id="shaafici-order-transfer">—</strong></div>
+                    <div><span>STATUS</span><strong id="shaafici-order-status">—</strong></div>
+                  </div>
+                  <h3 class="driver-order-items-title">Order items</h3>
+                  <ol class="driver-order-items" id="shaafici-order-items"></ol>
+                  <p class="driver-delivery-feedback" id="shaafici-delivery-feedback" role="status" aria-live="polite" hidden></p>
+                  <button class="button button-secondary driver-admin-delivery-button" id="shaafici-admin-mark-delivered" type="button" hidden>Mark transfer delivered</button>
+                  <p class="driver-delivery-feedback" id="shaafici-admin-delivery-status" role="status" aria-live="polite" hidden></p>
+                  <div class="driver-delivery-recipient" id="shaafici-delivery-recipient" role="group" aria-label="Delivery recipient" hidden>
+                    <strong>DELIVERY RECIPIENT</strong>
+                    <span id="shaafici-delivery-recipient-value"></span>
+                  </div>
+                  <div class="driver-delivery-recipient" id="shaafici-delivery-note-view" role="group" aria-label="Delivery note" hidden>
+                    <strong>DELIVERY NOTE</strong>
+                    <span id="shaafici-delivery-note-value"></span>
+                  </div>
+                  <button class="button button-secondary driver-take-button" id="shaafici-driver-take" type="button" hidden>Mark transfer as taken</button>
+                  <form class="driver-delivery-form" id="shaafici-driver-delivery-form" hidden>
+                    <p>Enter who received this transfer. It will be marked delivered after the Full Admin or a branch Admin approves it.</p>
+                    <div class="driver-delivery-fields">
+                      <label class="field">Recipient name
+                        <input class="item-input" id="shaafici-delivered-to" type="text" maxlength="160" autocomplete="name" required>
+                      </label>
+                      <label class="field">Recipient phone
+                        <input class="item-input" id="shaafici-delivered-to-phone" type="tel" maxlength="30" autocomplete="tel" required>
+                      </label>
+                    </div>
+                    <label class="field driver-delivery-note-field">Delivery note (optional)
+                      <textarea class="item-input" id="shaafici-delivery-note" maxlength="1000" rows="3" placeholder="Add any details about this delivery"></textarea>
+                    </label>
+                    <div class="driver-delivery-actions">
+                      <button class="button button-primary" id="shaafici-delivery-submit" type="submit">Submit delivery for approval</button>
+                      <span id="shaafici-delivery-status" role="status" aria-live="polite"></span>
+                    </div>
+                  </form>
+                  <div class="driver-order-navigation">
+                    <button class="button button-secondary" id="shaafici-order-previous" type="button">← Previous order</button>
+                    <span id="shaafici-order-position" aria-live="polite"></span>
+                    <button class="button button-secondary" id="shaafici-order-next" type="button">Next order →</button>
+                  </div>
+                  </div>
+                <section class="driver-delivery-tracker" aria-labelledby="driver-delivery-tracker-title">
+                  <div class="driver-delivery-tracker-heading">
+                    <div><h3 id="driver-delivery-tracker-title">Delivery progress</h3><p id="shaafici-delivery-counts"></p></div>
+                    <label class="driver-delivery-filter"><span>Show</span><select id="shaafici-driver-delivery-filter">
+                      <option value="all">All transfers</option>
+                      <option value="not-delivered">Not delivered</option>
+                      <option value="awaiting">Awaiting approval</option>
+                      <option value="delivered">Delivered</option>
+                    </select></label>
+                  </div>
+                  <label class="search-box driver-delivery-search">
+                    <span aria-hidden="true">⌕</span>
+                    <input id="shaafici-driver-delivery-search" type="search" aria-label="Search transfers by customer or recipient name" placeholder="Search by name or transfer ID" autocomplete="off">
+                  </label>
+                  <div class="driver-delivery-bulk-controls" id="shaafici-driver-delivery-bulk-controls" hidden>
+                    <label class="driver-delivery-select-all"><input id="shaafici-select-all-deliveries" type="checkbox"> Select all available</label>
+                    <span id="shaafici-selected-delivery-count">0 selected</span>
+                    <button class="button button-primary" id="shaafici-deliver-selected" type="button" disabled>Mark selected delivered</button>
+                  </div>
+                  <ol class="driver-delivery-list" id="shaafici-driver-delivery-list"></ol>
+                  <p class="driver-delivery-list-empty" id="shaafici-driver-delivery-list-empty" hidden>No transfers match this status.</p>
+                </section>
+              </div>
+            </section>
+          </div>
+        </section>
+      </section>
+
+      <section class="view print-preview-view" id="print-preview-view" aria-labelledby="print-preview-title">
+        <div class="page-heading print-preview-heading">
+          <div><p class="eyebrow">ORDER READY</p><h1 id="print-preview-title">Review your order</h1><p class="welcome-copy" id="print-layout-help">Choose the Epson receipt or HP full-page layout to preview and print. Select the matching printer in the print dialog.</p></div>
+          <div class="print-preview-actions"><button class="button button-secondary" type="button" id="back-from-preview">← <span id="preview-back-label">Back to order</span></button><button class="button button-secondary" type="button" id="preview-receipt">Epson receipt preview</button><button class="button button-secondary" type="button" id="preview-full-page">HP full-page preview</button><button class="button button-primary" type="button" id="print-order-now">Print this layout</button><a class="button button-secondary" id="open-pdf" target="_blank" rel="noopener" hidden>Open PDF to print</a><button class="button button-secondary" type="button" id="download-pdf">Download PDF again</button></div>
+        </div>
+        <article class="print-sheet">
+          <button class="button button-secondary receipt-screenshot-button" type="button" id="take-receipt-screenshot">Take a screenshot</button>
+          <header class="print-sheet-header">
+            <div class="print-sheet-brand"><div class="document-brand-lockup"><img class="print-sheet-logo" src="shaafici-wordmark-light.png" alt="SHAAFICI"><strong class="brand-location-label" id="paper-brand-location"></strong></div></div>
+            <div class="print-sheet-title"><span>ORDER FORM</span><strong id="paper-order-id">AG-NEW</strong></div>
+          </header>
+          <div class="print-sheet-rule"></div>
+          <div class="print-sheet-meta">
+            <div><span>CUSTOMER / COMPANY</span><strong id="paper-customer">—</strong></div>
+            <div><span>ORDER DATE</span><strong id="paper-date">—</strong></div>
+            <div><span>BRANCH</span><strong id="paper-branch">—</strong></div>
+            <div><span>DELIVERED BY</span><strong id="paper-driver">—</strong></div>
+            <div id="paper-transfer-id-field"><span>TRANSFER ID</span><strong id="paper-transfer-id">—</strong></div>
+            <div id="paper-driver-phone-field"><span>DRIVER PHONE</span><strong id="paper-driver-phone">—</strong></div>
+          </div>
+          <table class="print-items-table">
+            <colgroup><col class="print-item-number-column"><col class="print-item-product-column"><col class="print-item-quantity-column"></colgroup>
+            <thead><tr><th>#</th><th>PRODUCT / DESCRIPTION</th><th></th></tr></thead>
+            <tbody id="paper-items"></tbody>
+          </table>
+          <div class="print-sheet-notes" id="paper-notes"></div>
+          <div class="print-sheet-created-by" id="paper-created-by-field"><span>CREATED BY</span><strong id="paper-created-by">—</strong></div>
+        </article>
+      </section>
+
+      <footer class="main-footer"><span>SHAAFICI <span class="footer-dot">·</span> ORDER DESK</span><span id="storage-description">Orders are saved securely online.</span><span id="sync-status" class="sync-status" role="status" aria-live="polite"></span></footer>
+    </main>
+  </div>
+  <div class="toast" id="toast" role="status" aria-live="polite"></div>
+  <div class="catalog-preview-backdrop" id="catalog-preview" hidden>
+    <section class="catalog-preview-dialog" role="dialog" aria-modal="true" aria-labelledby="catalog-preview-title">
+      <button class="catalog-preview-close" type="button" id="catalog-preview-close" aria-label="Close preview">×</button>
+      <p class="eyebrow">PRODUCT PREVIEW</p>
+      <h2 id="catalog-preview-title"></h2>
+      <div class="catalog-preview-grid" id="catalog-preview-details"></div>
+    </section>
+  </div>
+  <datalist id="product-catalog"></datalist>
+  <datalist id="returned-tile-branches"></datalist>
+  <datalist id="returned-tile-drivers"></datalist>
+</body>
+</html>

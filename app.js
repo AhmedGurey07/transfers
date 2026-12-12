@@ -3,6 +3,7 @@
   const DRIVERS_STORAGE_KEY = "ahmed-gurey-drivers-v1";
   const THEME_STORAGE_KEY = "shaafici-order-desk-theme";
   const ACTIVE_LOCATION_KEY = "shaafici-order-desk-active-location-v1";
+  const ANNUAL_DATA_YEAR_KEY = "shaafici-order-desk-annual-data-year-v1";
   const OFFLINE_CACHE_DB = "shaafici-order-desk-offline-v2";
   const OFFLINE_CACHE_STORE = "workspace";
   const OFFLINE_CACHE_KEY = "shaafici-order-desk-offline-info-v2";
@@ -11,6 +12,11 @@
   let webAppUpdateManifest = null;
   let appUpdateCheckPromise = null;
   let onlineModeInitialized = false;
+  const startupCalendarYear = new Date().getFullYear();
+  const annualViewActiveYear = localStorage.getItem(ANNUAL_DATA_YEAR_KEY);
+  const startOnCurrentYear = Boolean(annualViewActiveYear) || new Date().getMonth() !== 11;
+  let selectedDataYear = startOnCurrentYear ? String(startupCalendarYear) : "all";
+  let observedCalendarYear = startupCalendarYear;
   let appUpdateEventsInitialized = false;
   const WORKSPACE_LOCATIONS = [
     { id: "warehouse-200", name: "Warehouse 200", type: "warehouse" },
@@ -1629,6 +1635,7 @@
   }
 
   function renderReturnedTiles() {
+    renderDataYearSelector();
     const tableHeaders = $(".returned-tiles-table").tHead.rows[0].cells;
     tableHeaders[3].textContent = "RETURNED DRIVER";
     tableHeaders[4].textContent = "RETURNED DATE";
@@ -1669,6 +1676,7 @@
       entry.recordedBy || "—"
     ];
     const entries = [...returnedTiles]
+      .filter((entry) => matchesSelectedDataYear(returnedTileDataYear(entry)))
       .filter((entry) => [
         entry.returnedFrom, entry.product, normalizeReturnedTileBranch(entry.branch), normalizeReturnedTileDriver(entry.driver),
         entry.returnedBy, entry.recordedBy, entry.sourceNo
@@ -1705,7 +1713,7 @@
     });
     $("#returned-tiles").replaceChildren(...rows);
     labelTableRows($("#returned-tiles"));
-    $("#returned-tiles-count").textContent = returnedTiles.length.toLocaleString("en");
+    $("#returned-tiles-count").textContent = entries.length.toLocaleString("en");
     $("#returned-tiles-empty").hidden = entries.length > 0;
   }
 
@@ -3162,6 +3170,7 @@
   }
 
   function renderLoadedWorkspaceData() {
+    renderDataYearSelector();
     renderSavedDrivers();
     renderOverview();
     renderAllOrders();
@@ -3535,6 +3544,9 @@
   async function loadDriverDeliveryRank() {
     const requestId = ++driverDeliveryRankRequest;
     const userId = cloudUser?.id;
+    $(".driver-rank-period").textContent = selectedDataYear === "all"
+      ? "All years · assigned orders"
+      : `${selectedDataYear} · assigned orders`;
     const position = $("#shaafici-driver-rank-position");
     const congratulations = $("#shaafici-driver-rank-congratulations");
     const peersSection = $("#shaafici-driver-rank-peers");
@@ -3547,7 +3559,9 @@
     peersList.replaceChildren();
     peersSection.hidden = true;
     try {
-      const { data, error } = await supabaseClient.rpc("get_current_driver_delivery_rank");
+      const { data, error } = await supabaseClient.rpc("get_current_driver_delivery_rank", {
+        p_year: selectedDataYear === "all" ? null : Number(selectedDataYear)
+      });
       if (error) throw error;
       if (requestId !== driverDeliveryRankRequest || cloudUser?.id !== userId || cloudRole !== "driver") return;
       const rankResult = Array.isArray(data) ? data[0] : null;
@@ -5390,11 +5404,16 @@
   function getDriverDateRange() {
     const period = $("#shaafici-driver-period").value;
     const dateInput = $("#shaafici-driver-date");
-    if (!dateInput.value) dateInput.value = dateTimeLocalValue();
+    if (!dateInput.value || selectedDataYear !== "all"
+      && dataYearFromDate(dateInput.value) !== selectedDataYear) {
+      dateInput.value = dataYearReferenceDateTime();
+    }
     dateInput.disabled = period === "all";
 
     if (period === "all") {
-      $("#shaafici-driver-period-summary").textContent = "All time";
+      $("#shaafici-driver-period-summary").textContent = selectedDataYear === "all"
+        ? "All time"
+        : `${selectedDataYear} · all orders`;
       return null;
     }
 
@@ -5435,7 +5454,7 @@
     let lastId = "";
     while (true) {
       let query = supabaseClient.from("orders")
-        .select("id,location_id,driver_name:data->>driver,driver_phone:data->>driverPhone,deleted_at:data->>deletedAt")
+        .select("id,location_id,driver_name:data->>driver,driver_phone:data->>driverPhone,deleted_at:data->>deletedAt,order_date:data->>date,order_created_at:data->>createdAt")
         .order("id")
         .limit(pageSize);
       if (lastId) query = query.gt("id", lastId);
@@ -5447,7 +5466,8 @@
         summaries.push({
           locationId: row.location_id,
           driverName: String(row.driver_name || "").trim().toLocaleLowerCase(),
-          driverPhone: driverPhoneDigits(String(row.driver_phone || ""))
+          driverPhone: driverPhoneDigits(String(row.driver_phone || "")),
+          year: dataYearFromDate(row.order_date, Number(row.order_created_at))
         });
       });
       lastId = data[data.length - 1].id;
@@ -5474,6 +5494,7 @@
       if (requestId === ownerDriverOrderSummariesRequest
         && cloudUser?.id === userId && cloudRole === "owner") {
         ownerDriverOrderSummaries = summaries;
+        renderDataYearSelector();
       }
     }).catch((error) => {
       if (requestId !== ownerDriverOrderSummariesRequest || cloudUser?.id !== userId) return;
@@ -5494,6 +5515,7 @@
     const driverPhone = driverPhoneDigits(driver.phone);
     return ownerDriverOrderSummaries.filter((summary) =>
       summary.locationId === locationId
+      && matchesSelectedDataYear(summary.year)
       && (summary.driverName === driverName
         || Boolean(driverPhone && summary.driverPhone === driverPhone))
     ).length;
@@ -5605,7 +5627,7 @@
       : "total";
 
     $("#driver-order-totals-description").textContent = ownerDriverOrderSummaries
-      ? "All-time, non-deleted order totals by branch. Visible to the Full Admin only."
+      ? `${selectedDataYear === "all" ? "All years" : selectedDataYear}, non-deleted order totals by branch. Visible to the Full Admin only.`
       : ownerDriverOrderSummariesPromise
         ? "Loading all-branch order totals…"
         : ownerDriverOrderSummariesError
@@ -5623,16 +5645,19 @@
       header.append(cell);
     });
 
-    const assignedOrders = ownerDriverOrderSummaries?.filter((summary) =>
+    const selectedYearSummaries = ownerDriverOrderSummaries?.filter((summary) =>
+      matchesSelectedDataYear(summary.year)
+    ) || null;
+    const assignedOrders = selectedYearSummaries?.filter((summary) =>
       summary.driverName || summary.driverPhone
     ) || null;
-    const branchActivity = ownerDriverOrderSummaries && WORKSPACE_LOCATIONS.map((branch) => ({
+    const branchActivity = selectedYearSummaries && WORKSPACE_LOCATIONS.map((branch) => ({
       branch,
-      count: ownerDriverOrderSummaries.filter((summary) => summary.locationId === branch.id).length
+      count: selectedYearSummaries.filter((summary) => summary.locationId === branch.id).length
     })).sort((left, right) => right.count - left.count);
     const branchOrderCounts = branchActivity
       && branchActivity.map(({ branch, count }) => [branch.name, count]);
-    const driverOrderCounts = ownerDriverOrderSummaries === null
+    const driverOrderCounts = selectedYearSummaries === null
       ? null
       : getDriverOrderTotalsRows()
         .filter(({ total }) => Number.isFinite(total) && total > 0)
@@ -5716,7 +5741,7 @@
       return;
     }
     try {
-      await writeExcelWorkbook(headers, rows, "Driver Order Totals", `shaafici-driver-order-totals-${dateValue()}.xlsx`);
+      await writeExcelWorkbook(headers, rows, "Driver Order Totals", `shaafici-driver-order-totals-${selectedDataYear === "all" ? "all-years" : selectedDataYear}.xlsx`);
       showToast(`${rows.length.toLocaleString("en")} driver totals exported.`);
     } catch (error) {
       console.error("Could not export driver order totals to Excel.", error);
@@ -5724,11 +5749,10 @@
     }
   }
 
-  function getOrdersForDriver(driver, dateRange = null) {
+  function getOrdersForDriver(driver, dateRange = null, includeCarryovers = false) {
     const driverName = driver.name.trim().toLocaleLowerCase();
     const driverPhone = driverPhoneDigits(normalizeDriverPhone(driver.phone));
-    return orders.filter((order) => {
-      if (order.deletedAt) return false;
+    return ordersForSelectedDataYear(orders, includeCarryovers).filter((order) => {
       const orderPhone = driverPhoneDigits(normalizeDriverPhone(order.driverPhone));
       const assignedToDriver = order.driver.trim().toLocaleLowerCase() === driverName
         || Boolean(driverPhone && orderPhone === driverPhone);
@@ -5963,9 +5987,10 @@
       return;
     }
 
-    const driverOrders = getOrdersForDriver(selectedDriver, dateRange);
+    const driverYearOrders = getOrdersForDriver(selectedDriver, dateRange);
+    const driverOrders = getOrdersForDriver(selectedDriver, dateRange, true);
     $("#shaafici-driver-activity").hidden = false;
-    renderDriverAnalytics(driverOrders);
+    renderDriverAnalytics(driverYearOrders);
     if (!driverOrders.length) {
       renderAdminDriverDeliveryBulkControls([]);
       updateDriverDeliverySummary(0, 0, 0, 0);
@@ -5985,12 +6010,12 @@
       return;
     }
 
-    const deliveredCount = driverOrders.filter(isDriverDeliveryApproved).length;
-    const awaitingCount = driverOrders.filter(isDriverDeliveryAwaitingApproval).length;
-    const notDeliveredCount = driverOrders.filter(isDriverDeliveryNotDelivered).length;
-    updateDriverDeliverySummary(driverOrders.length, deliveredCount, awaitingCount, notDeliveredCount);
+    const deliveredCount = driverYearOrders.filter(isDriverDeliveryApproved).length;
+    const awaitingCount = driverYearOrders.filter(isDriverDeliveryAwaitingApproval).length;
+    const notDeliveredCount = driverYearOrders.filter(isDriverDeliveryNotDelivered).length;
+    updateDriverDeliverySummary(driverYearOrders.length, deliveredCount, awaitingCount, notDeliveredCount);
     $("#shaafici-driver-order-count").textContent =
-      `${driverOrders.length} assigned · ${deliveredCount} delivered · ${awaitingCount} awaiting approval · ${notDeliveredCount} not delivered${dateRange ? " in selected period" : ""}`;
+      `${driverYearOrders.length} assigned · ${deliveredCount} delivered · ${awaitingCount} awaiting approval · ${notDeliveredCount} not delivered${dateRange ? " in selected period" : ` in ${selectedDataYear === "all" ? "all years" : selectedDataYear}`}${driverOrders.length > driverYearOrders.length ? ` · ${driverOrders.length - driverYearOrders.length} previous-year carryovers in queue` : ""}`;
     const deliverySearchQuery = $("#shaafici-driver-delivery-search").value.trim().toLocaleLowerCase();
     const visibleOrders = driverOrders.map((order, index) => ({ order, index })).filter(({ order }) => {
       const matchesStatus = deliveryFilter === "delivered"
@@ -6072,7 +6097,7 @@
       return item;
     }));
     $("#shaafici-delivery-counts").textContent =
-      `${deliveredCount} delivered · ${awaitingCount} awaiting approval · ${notDeliveredCount} not delivered`;
+      `${deliveredCount} delivered · ${awaitingCount} awaiting approval · ${notDeliveredCount} not delivered${driverOrders.length > driverYearOrders.length ? ` · ${driverOrders.length - driverYearOrders.length} carryovers also listed` : ""}`;
     $("#shaafici-driver-delivery-list-empty").hidden = visibleOrders.length > 0;
     $("#shaafici-driver-delivery-list-empty").textContent = deliverySearchQuery
       ? "No transfers match your search and selected status."
@@ -6193,7 +6218,7 @@
       return;
     }
     const driver = drivers.find((entry) => entry.phone === cloudDriverKey);
-    const driverOrders = driver && getOrdersForDriver(driver, getDriverDateRange());
+    const driverOrders = driver && getOrdersForDriver(driver, getDriverDateRange(), true);
     const order = driverOrders?.[selectedShaaficiOrderIndex];
     if (!order || !["In progress", "Delivered"].includes(normalizeOrderStatus(order.status))
       || order.deliveryConfirmationStatus === "pending"
@@ -6226,7 +6251,7 @@
     const status = $("#shaafici-delivery-feedback");
     const button = $("#shaafici-driver-take");
     const driver = drivers.find((entry) => entry.phone === cloudDriverKey);
-    const order = driver && getOrdersForDriver(driver, getDriverDateRange())[selectedShaaficiOrderIndex];
+    const order = driver && getOrdersForDriver(driver, getDriverDateRange(), true)[selectedShaaficiOrderIndex];
     if (cloudRole !== "driver" || !order) {
       status.textContent = "Only the assigned driver can update this transfer.";
       status.hidden = false;
@@ -6325,7 +6350,7 @@
   function markCurrentDriverTransferDelivered() {
     const driver = getShaaficiDriverOptions()
       .find((entry) => entry.optionKey === selectedShaaficiDriverOptionKey);
-    const order = driver && getOrdersForDriver(driver, getDriverDateRange())[selectedShaaficiOrderIndex];
+    const order = driver && getOrdersForDriver(driver, getDriverDateRange(), true)[selectedShaaficiOrderIndex];
     if (!order || !canAdminMarkDriverTransferDelivered(order)) {
       showToast("This transfer cannot be marked delivered.");
       return;
@@ -8751,6 +8776,116 @@
     return createdAt ? dateTimeLocalValue(new Date(createdAt)) : "";
   }
 
+  function dataYearFromDate(value, fallbackTimestamp = 0) {
+    const day = dateTimeDay(value);
+    if (day) return day.slice(0, 4);
+    const timestamp = Number(fallbackTimestamp) || 0;
+    return timestamp ? String(new Date(timestamp).getFullYear()) : "";
+  }
+
+  function returnedTileDataYear(entry, dateField = "returnedDate") {
+    return dataYearFromDate(entry[dateField])
+      || dataYearFromDate(entry.returnedDate)
+      || dataYearFromDate(entry.deliveredDate)
+      || dataYearFromDate("", entry.createdAt);
+  }
+
+  function matchesSelectedDataYear(year) {
+    return selectedDataYear === "all" || year === selectedDataYear;
+  }
+
+  function ordersForSelectedDataYear(orderList = orders, includeCarryovers = false) {
+    const currentYear = String(new Date().getFullYear());
+    return orderList.filter((order) => {
+      if (order.deletedAt) return false;
+      const year = dataYearFromDate(orderDateKey(order));
+      if (matchesSelectedDataYear(year)) return true;
+      return includeCarryovers
+        && selectedDataYear === currentYear
+        && year
+        && Number(year) < Number(currentYear)
+        && ["Pending", "In progress"].includes(normalizeOrderStatus(order.status));
+    });
+  }
+
+  function renderDataYearSelector() {
+    const selector = $("#workspace-data-year");
+    if (!selector) return;
+    const years = new Set([String(new Date().getFullYear())]);
+    orders.forEach((order) => {
+      const year = dataYearFromDate(orderDateKey(order));
+      if (year) years.add(year);
+    });
+    returnedTiles.forEach((entry) => {
+      [returnedTileDataYear(entry), returnedTileDataYear(entry, "deliveredDate")]
+        .filter(Boolean)
+        .forEach((year) => years.add(year));
+    });
+    (ownerDriverOrderSummaries || []).forEach((summary) => {
+      if (summary.year) years.add(summary.year);
+    });
+    if (selectedDataYear !== "all" && /^\d{4}$/.test(selectedDataYear)) years.add(selectedDataYear);
+
+    const options = [...years]
+      .sort((left, right) => right.localeCompare(left))
+      .map((year) => [year, year]);
+    options.push(["all", "All years"]);
+    selector.replaceChildren(...options.map(([value, label]) => {
+      const option = document.createElement("option");
+      option.value = value;
+      option.textContent = label;
+      return option;
+    }));
+    selector.value = selectedDataYear;
+    $("#workspace-year-switcher").hidden = false;
+  }
+
+  function dataYearReferenceDateTime() {
+    const currentYear = String(new Date().getFullYear());
+    return selectedDataYear === "all" || selectedDataYear === currentYear
+      ? dateTimeLocalValue()
+      : `${selectedDataYear}-12-31T23:59`;
+  }
+
+  function renderYearFilteredViews() {
+    renderOverview();
+    renderAllOrders();
+    renderReturnedTiles();
+    renderReports();
+    if (!$("#shaafici-driver-panel").hidden) renderShaaficiDrivers();
+    if (!$("#driver-order-totals-panel").hidden) renderDriverOrderTotals();
+  }
+
+  function checkCalendarYearRollover() {
+    const currentYear = new Date().getFullYear();
+    if (currentYear === observedCalendarYear) return;
+    observedCalendarYear = currentYear;
+    selectedDataYear = String(currentYear);
+    localStorage.setItem(ANNUAL_DATA_YEAR_KEY, selectedDataYear);
+    clearAllOrderFilters();
+    $("#report-date-from").value = "";
+    $("#report-date-to").value = "";
+    $("#report-product-filter").value = "";
+    $("#report-branch-filter").value = "";
+    $("#returned-tiles-search").value = "";
+    $$("[data-returned-tile-filter]").forEach((input) => { input.value = ""; });
+    $("#driver-notes-search").value = "";
+    $("#driver-notes-date-filter").value = "";
+    $("#shaafici-driver-search").value = "";
+    $("#shaafici-driver-delivery-search").value = "";
+    $("#shaafici-driver-delivery-filter").value = "all";
+    $("#shaafici-driver-period").value = "all";
+    $("#overview-period").value = "year";
+    $("#overview-date").value = dateTimeLocalValue();
+    $("#shaafici-driver-date").value = dateTimeLocalValue();
+    if (!editingId && !hasUnsavedOrderChanges()) $("#order-date").value = dateTimeLocalValue();
+    renderDataYearSelector();
+    if (!$("#app-shell").hidden) {
+      renderYearFilteredViews();
+      if (cloudRole === "driver") void loadDriverDeliveryRank();
+    }
+  }
+
   function orderDateDisplayValue(order) {
     const savedDate = String(order.date || "").trim();
     return /^\d{4}-\d{2}-\d{2}$/.test(savedDate) ? savedDate : orderDateTimeKey(order);
@@ -8759,8 +8894,7 @@
   function countOrdersForSelectedDates(orderList = orders) {
     const from = $("#order-date-from-filter").value;
     const to = $("#order-date-to-filter").value;
-    return orderList.filter((order) => {
-      if (order.deletedAt) return false;
+    return ordersForSelectedDataYear(orderList, true).filter((order) => {
       const date = orderDateKey(order);
       return (!from || date >= from) && (!to || date <= to);
     }).length;
@@ -8846,11 +8980,15 @@
   function renderOverviewAnalytics(activeOrders) {
     const period = $("#overview-period").value;
     const dateInput = $("#overview-date");
-    if (!dateInput.value) dateInput.value = dateTimeLocalValue();
+    if (!dateInput.value || selectedDataYear !== "all"
+      && dataYearFromDate(dateInput.value) !== selectedDataYear) {
+      dateInput.value = dataYearReferenceDateTime();
+    }
     const selectedDate = dateInput.value;
     const range = overviewDateRange(period, selectedDate);
     const matchingOrders = activeOrders.filter((order) =>
       normalizeOrderStatus(order.status) !== "Cancelled"
+      && matchesSelectedDataYear(dataYearFromDate(orderDateKey(order)))
       && matchesDateTimeRange(orderDateTimeKey(order), range.start, range.end)
     );
     const productOrders = new Map();
@@ -8872,16 +9010,19 @@
   }
 
   function renderOverview() {
+    renderDataYearSelector();
     const activeOrders = orders.filter((order) => !order.deletedAt);
-    renderOverviewAnalytics(activeOrders);
-    const sorted = sortOrders(activeOrders);
-    $("#stat-total").textContent = String(activeOrders.length);
+    const yearOrders = ordersForSelectedDataYear(activeOrders);
+    const workOrders = ordersForSelectedDataYear(activeOrders, true);
+    renderOverviewAnalytics(yearOrders);
+    const sorted = sortOrders(workOrders);
+    $("#stat-total").textContent = String(yearOrders.length);
     $("#stat-items").textContent = productCatalog.length.toLocaleString("en");
-    $("#stat-pending").textContent = String(activeOrders.filter((order) => normalizeOrderStatus(order.status) === "Pending").length);
-    $("#stat-in-progress").textContent = String(activeOrders.filter((order) => normalizeOrderStatus(order.status) === "In progress").length);
-    $("#stat-delivered").textContent = String(activeOrders.filter((order) => normalizeOrderStatus(order.status) === "Delivered").length);
-    $("#stat-cancelled").textContent = String(activeOrders.filter((order) => normalizeOrderStatus(order.status) === "Cancelled").length);
-    $("#stat-overdue").textContent = String(activeOrders.filter(isOrderOverdue).length);
+    $("#stat-pending").textContent = String(yearOrders.filter((order) => normalizeOrderStatus(order.status) === "Pending").length);
+    $("#stat-in-progress").textContent = String(yearOrders.filter((order) => normalizeOrderStatus(order.status) === "In progress").length);
+    $("#stat-delivered").textContent = String(yearOrders.filter((order) => normalizeOrderStatus(order.status) === "Delivered").length);
+    $("#stat-cancelled").textContent = String(yearOrders.filter((order) => normalizeOrderStatus(order.status) === "Cancelled").length);
+    $("#stat-overdue").textContent = String(yearOrders.filter(isOrderOverdue).length);
     $("#stat-low-stock").textContent = String(productCatalog.filter(isCatalogLowStock).length);
     $("#stat-ended-products").textContent = String(productCatalog.filter(isCatalogEnded).length);
     $("#stat-critical-stock").textContent = String(productCatalog.filter(isCatalogCritical).length);
@@ -9117,8 +9258,7 @@
     const from = $("#order-date-from-filter").value;
     const to = $("#order-date-to-filter").value;
     $("#nav-order-count").textContent = String(countOrdersForSelectedDates());
-    const filtered = orders.filter((order) => {
-      if (order.deletedAt) return false;
+    const filtered = ordersForSelectedDataYear(orders, true).filter((order) => {
       const orderDate = orderDateKey(order);
       return (status === "all" || (status === "__overdue__" ? isOrderOverdue(order) : normalizeOrderStatus(order.status) === status))
         && (!from || orderDate >= from)
@@ -9196,6 +9336,13 @@
       groupCount.className = "order-day-group-count";
       groupCount.textContent = `${dateOrders.length} ${dateOrders.length === 1 ? "order" : "orders"}`;
       groupContent.append(groupCount);
+      if (date && selectedDataYear === String(new Date().getFullYear())
+        && Number(dataYearFromDate(date)) < Number(selectedDataYear)) {
+        const carryover = document.createElement("span");
+        carryover.className = "order-year-carryover";
+        carryover.textContent = "Previous-year carryover";
+        groupContent.append(carryover);
+      }
       groupCell.append(groupContent);
       groupRow.append(groupCell);
       rows.push(groupRow, ...dateOrders.map(orderRow));
@@ -9650,7 +9797,9 @@
     let returnedCartons = 0;
     let returnedFiri = 0;
 
-    orders.filter((order) => !order.deletedAt && matchesDate(order.date || ""))
+    orders.filter((order) => !order.deletedAt
+      && matchesSelectedDataYear(dataYearFromDate(order.date || orderDateKey(order)))
+      && matchesDate(order.date || ""))
       .forEach((order) => {
         if (branchQuery && !String(order.branch || "").toLocaleLowerCase().includes(branchQuery)) return;
         const matchingItems = (order.items || []).filter((item) =>
@@ -9674,7 +9823,8 @@
         });
       });
 
-    returnedTiles.filter((entry) => matchesDate(entry.deliveredDate || ""))
+    returnedTiles.filter((entry) => matchesSelectedDataYear(returnedTileDataYear(entry))
+      && matchesDate(entry.deliveredDate || ""))
       .filter((entry) => !branchQuery || String(entry.branch || "").toLocaleLowerCase().includes(branchQuery))
       .filter((entry) => String(entry.product || "").toLocaleLowerCase().includes(productQuery))
       .forEach((entry) => {
@@ -11191,6 +11341,19 @@
   });
   $("#history-search").addEventListener("input", renderHistory);
   $("#notifications-mark-read").addEventListener("click", markNotificationsRead);
+  $("#workspace-data-year").addEventListener("change", (event) => {
+    selectedDataYear = event.currentTarget.value;
+    clearOrderDateFilters();
+    $("#report-date-from").value = "";
+    $("#report-date-to").value = "";
+    $("#overview-period").value = "year";
+    $("#overview-date").value = dataYearReferenceDateTime();
+    $("#shaafici-driver-period").value = "all";
+    $("#shaafici-driver-date").value = dataYearReferenceDateTime();
+    renderDataYearSelector();
+    renderYearFilteredViews();
+    if (cloudRole === "driver") void loadDriverDeliveryRank();
+  });
   $("#messages-refresh").addEventListener("click", () => {
     void loadWorkspaceMessages();
     if (cloudRole === "owner") void loadSentWorkspaceMessages();
@@ -11326,7 +11489,7 @@
     const driver = getShaaficiDriverOptions()
       .find((entry) => entry.optionKey === selectedShaaficiDriverOptionKey);
     if (!driver) return;
-    const driverOrders = getOrdersForDriver(driver, getDriverDateRange());
+    const driverOrders = getOrdersForDriver(driver, getDriverDateRange(), true);
     selectedShaaficiOrderIndex = Math.min(
       driverOrders.length - 1,
       selectedShaaficiOrderIndex + 1
@@ -11677,6 +11840,10 @@
   });
   window.setInterval(runScheduledReports, 60000);
   window.setInterval(refreshApprovalReminderIndicators, 60000);
+  window.setInterval(checkCalendarYearRollover, 60000);
+  document.addEventListener("visibilitychange", () => {
+    if (!document.hidden) checkCalendarYearRollover();
+  });
   window.addEventListener("focus", runScheduledReports);
   window.addEventListener("focus", refreshApprovalReminderIndicators);
   window.addEventListener("beforeunload", (event) => {
@@ -11802,12 +11969,12 @@
     $("#drivers-title").textContent = isDriver ? "My deliveries" : "Drivers";
     $("#shaafici-driver-rank").hidden = !isDriver;
     $("#drivers-view .page-heading .welcome-copy").textContent = isDriver
-      ? "Review your assigned transfers and delivery status."
-      : "Browse saved drivers and review their orders.";
+      ? "Review your assigned transfers and yearly delivery statistics."
+      : "Browse saved drivers and review selected-year order totals.";
     $("#shaafici-driver-panel-title").textContent = isDriver ? "My delivery queue" : "SHAAFICI Drivers";
     $("#shaafici-driver-panel-description").textContent = isDriver
-      ? "Your assigned transfers and delivery progress."
-      : "Select a driver to review their orders one at a time.";
+      ? "Yearly statistics are separate; unfinished previous-year transfers stay in your delivery queue."
+      : "Select a driver to review yearly orders; unfinished previous-year transfers remain available for follow-up.";
     renderAccountAvatar(cloudUser);
     $("#welcome-greeting").textContent = greetingForTime();
     $("#welcome-user").textContent = usernameForUser(cloudUser);
@@ -11823,6 +11990,7 @@
       year: "numeric"
     }).format(new Date());
     renderProductCatalogOptions();
+    renderDataYearSelector();
     if (!cloudDeployment) {
       scheduledReportFrequency = localStorage.getItem("shaafici-order-desk-scheduled-report-frequency") || "off";
     }

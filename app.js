@@ -1421,21 +1421,25 @@
     else productCatalog[editingCatalogIndex] = updatedProduct;
     if (editEntry) catalogEditHistory = [...catalogEditHistory, editEntry];
     try {
-      await saveCatalogToCloud(currentCatalogData());
       indexProductCatalog();
       renderProductCatalogOptions();
-      renderItemHistory();
-      refreshPreview();
-      closeCatalogEdit();
-      showToast(isNewProduct ? "Product added to the catalog." : "Product catalog updated.");
+      await saveCatalogToCloud(currentCatalogData());
     } catch (error) {
       if (editingCatalogIndex < 0) productCatalog.pop();
       else productCatalog[editingCatalogIndex] = previous;
       if (editEntry) catalogEditHistory = catalogEditHistory.filter((entry) => entry.id !== editEntry.id);
+      indexProductCatalog();
+      renderProductCatalogOptions();
+      refreshPreview();
       console.error("Could not save the catalog product.", error);
       $("#catalog-edit-status").textContent = error.message || "Could not save catalog changes.";
       $("#catalog-edit-status").classList.add("error");
+      return;
     }
+    renderItemHistory();
+    refreshPreview();
+    closeCatalogEdit();
+    showToast(isNewProduct ? "Product added to the catalog." : "Product catalog updated.");
   }
 
   function beginCatalogAdjustment(index, direction) {

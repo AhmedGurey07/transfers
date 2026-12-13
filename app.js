@@ -3512,24 +3512,31 @@
       catalogApprovals = [];
       return;
     }
+    const linkedPhoneDigits = driverPhoneDigits(normalizeDriverPhone(cloudDriverKey));
+    if (!linkedPhoneDigits) throw new Error("The linked driver phone number is invalid.");
     const [orderResult, driverResult] = await Promise.all([
       supabaseClient.from("orders").select("id,data,location_id")
         .eq("location_id", activeLocationId).order("id"),
       supabaseClient.from("drivers").select("driver_key,name,phone,location_id")
-        .is("location_id", null).eq("phone", cloudDriverKey).maybeSingle()
+        .is("location_id", null)
     ]);
     if (orderResult.error) throw orderResult.error;
     if (driverResult.error) throw driverResult.error;
-    if (!driverResult.data) throw new Error("The driver linked to this account is no longer saved in the workspace.");
+    const linkedDriver = Array.isArray(driverResult.data)
+      ? driverResult.data.find((driver) =>
+        driverPhoneDigits(normalizeDriverPhone(driver.phone)) === linkedPhoneDigits
+          || driverPhoneDigits(normalizeDriverPhone(driver.driver_key)) === linkedPhoneDigits)
+      : null;
+    if (!linkedDriver) throw new Error("The driver linked to this account is no longer saved in the workspace.");
 
     orders = loadOrders(orderResult.data.map((row) => ({
       ...row.data,
       locationId: row.location_id || ""
     })));
     drivers = loadDrivers([{
-      driverKey: driverResult.data.driver_key,
-      name: driverResult.data.name,
-      phone: driverResult.data.phone
+      driverKey: linkedDriver.driver_key,
+      name: linkedDriver.name,
+      phone: linkedDriver.phone
     }]);
     if (!drivers.length) throw new Error("The linked driver record is invalid.");
     returnedTiles = [];
@@ -3547,9 +3554,8 @@
   async function loadDriverDeliveryRank() {
     const requestId = ++driverDeliveryRankRequest;
     const userId = cloudUser?.id;
-    $(".driver-rank-period").textContent = selectedDataYear === "all"
-      ? "All years · assigned orders"
-      : `${selectedDataYear} · assigned orders`;
+    const currentYear = new Date().getFullYear();
+    $(".driver-rank-period").textContent = `${currentYear} · assigned orders`;
     const position = $("#shaafici-driver-rank-position");
     const congratulations = $("#shaafici-driver-rank-congratulations");
     const peersSection = $("#shaafici-driver-rank-peers");
@@ -3562,14 +3568,15 @@
     peersList.replaceChildren();
     peersSection.hidden = true;
     try {
-      const { data, error } = await supabaseClient.rpc("get_current_driver_delivery_rank", {
-        p_year: selectedDataYear === "all" ? null : Number(selectedDataYear)
+      const rankResponse = await supabaseClient.rpc("get_current_driver_delivery_rank", {
+        p_year: currentYear
       });
-      if (error) throw error;
+      if (rankResponse.error) throw rankResponse.error;
+      const { data } = rankResponse;
       if (requestId !== driverDeliveryRankRequest || cloudUser?.id !== userId || cloudRole !== "driver") return;
       const rankResult = Array.isArray(data) ? data[0] : null;
       if (!rankResult) throw new Error("No rank was returned for the linked driver.");
-      const topDrivers = rankResult.other_top_drivers;
+      const topDrivers = rankResult.other_top_drivers == null ? [] : rankResult.other_top_drivers;
       if (!Array.isArray(topDrivers) || topDrivers.length > 4) {
         throw new Error("The driver leaderboard response is invalid.");
       }
@@ -3646,7 +3653,9 @@
       position.classList.remove("is-loading", "is-empty");
       position.classList.add("is-error");
       position.textContent = "Unavailable";
-      congratulations.textContent = "Ask the Full Admin to check the driver ranking setup.";
+      congratulations.textContent = error?.code === "PGRST202"
+        ? "Ask the Full Admin to apply the Supabase driver-ranking migration."
+        : "Ask the Full Admin to check the driver ranking setup.";
     }
   }
 

@@ -893,8 +893,9 @@ form button { font-size: 12px; }
 }
 .driver-rank-position.is-error { color: #a53e35; }
 .driver-rank-congratulations {
+  max-width: 100%;
   width: fit-content;
-  margin: 11px 0 0;
+  margin: 11px auto 0;
   padding: 8px 11px;
   border: 1px solid #d0e7d3;
   border-radius: 9px;
@@ -903,6 +904,7 @@ form button { font-size: 12px; }
   font-size: 11px;
   font-weight: 800;
   line-height: 1.45;
+  text-align: center;
 }
 .driver-rank-congratulations:empty { display: none; }
 .driver-rank-peers { margin-top: 13px; padding-top: 12px; border-top: 1px solid rgba(35, 115, 77, .14); }

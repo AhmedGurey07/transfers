@@ -688,10 +688,17 @@ as $$
   limit 1
 $$;
 
+drop function if exists public.get_current_driver_delivery_rank(integer);
 drop function if exists public.get_current_driver_delivery_rank();
 
 create function public.get_current_driver_delivery_rank(p_year integer)
-returns table (driver_rank integer, total_drivers integer, is_top boolean, other_top_drivers jsonb)
+returns table (
+  driver_rank integer,
+  total_drivers integer,
+  is_top boolean,
+  other_top_drivers jsonb,
+  all_drivers jsonb
+)
 language sql
 stable
 security definer
@@ -718,7 +725,11 @@ as $$
     select regexp_replace(coalesce(driver.phone, ''), '[^0-9]', '', 'g') as phone_digits,
       min(btrim(driver.name)) as driver_name,
       signed_in_drivers.profile_photo_path,
-      count(distinct order_record.id)::bigint as assigned_orders
+      count(distinct order_record.id)::bigint as assigned_orders,
+      (count(distinct order_record.id) filter (
+        where lower(btrim(coalesce(order_record.data->>'status', ''))) in ('delivered', 'completed')
+          or order_record.data->>'deliveryConfirmationStatus' = 'approved'
+      ))::bigint as delivered_orders
     from public.drivers as driver
     join signed_in_drivers
       on signed_in_drivers.phone_digits = regexp_replace(coalesce(driver.phone, ''), '[^0-9]', '', 'g')
@@ -785,14 +796,41 @@ as $$
     cross join current_driver
     where ranked.driver_rank <= 4
       and ranked.phone_digits <> current_driver.phone_digits
+  ),
+  all_drivers as (
+    select coalesce(
+      jsonb_agg(
+        jsonb_build_object(
+          'driver_rank', ranked.driver_rank,
+          'driver_name', ranked.driver_name,
+          'profile_photo_path', ranked.profile_photo_path,
+          'delivered_orders', ranked.delivered_orders
+        )
+        order by ranked.driver_rank
+      ),
+      '[]'::jsonb
+    ) as drivers
+    from (
+      select row_number() over (
+        order by driver_counts.delivered_orders desc,
+          lower(driver_counts.driver_name) asc,
+          driver_counts.phone_digits asc
+      )::integer as driver_rank,
+        driver_counts.driver_name,
+        driver_counts.profile_photo_path,
+        driver_counts.delivered_orders
+      from driver_counts
+    ) as ranked
   )
   select ranked.driver_rank,
     ranked_driver_total.total_drivers,
     coalesce(ranked.driver_rank = 1, false),
-    other_top_drivers.peers
+    other_top_drivers.peers,
+    all_drivers.drivers
   from current_driver
   cross join ranked_driver_total
   cross join other_top_drivers
+  cross join all_drivers
   left join ranked_drivers as ranked on current_driver.phone_digits = ranked.phone_digits
 $$;
 
@@ -836,6 +874,27 @@ grant execute on function public.current_workspace_driver_name() to authenticate
 grant execute on function public.get_current_driver_delivery_rank(integer) to authenticated;
 grant execute on function public.current_workspace_location_id() to authenticated;
 grant execute on function public.can_access_workspace_location(text) to authenticated;
+
+drop function if exists public.get_current_driver_delivery_rank();
+
+create function public.get_current_driver_delivery_rank()
+returns table (
+  driver_rank integer,
+  total_drivers integer,
+  is_top boolean,
+  other_top_drivers jsonb,
+  all_drivers jsonb
+)
+language sql
+stable
+security definer
+set search_path = public, pg_temp
+as $$
+  select * from public.get_current_driver_delivery_rank(null);
+$$;
+
+revoke all on function public.get_current_driver_delivery_rank() from public, anon, authenticated;
+grant execute on function public.get_current_driver_delivery_rank() to authenticated;
 
 create or replace function public.normalize_saved_order_numbers(p_known_old_ids text[] default null)
 returns jsonb

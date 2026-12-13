@@ -7,13 +7,13 @@
   <link rel="manifest" href="manifest.webmanifest?v=202611232334">
   <link rel="icon" type="image/png" sizes="512x512" href="shaafici-app-icon.png?v=202611232259">
   <title>SHAAFICI — Inventory</title>
-  <link rel="stylesheet" href="styles.css?v=web-78">
+  <link rel="stylesheet" href="styles.css?v=web-80">
   <script src="supabase-config.js"></script>
   <script src="products.js" defer></script>
   <script src="vendor/pdfjs/pdf.min.js" defer></script>
   <script src="vendor/html2canvas/html2canvas.min.js" defer></script>
   <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2" defer></script>
-  <script src="app.js?v=web-78" defer></script>
+  <script src="app.js?v=web-80" defer></script>
 </head>
 <body>
   <section class="auth-gate" id="app-update-gate" aria-labelledby="app-update-title" hidden>
@@ -630,8 +630,8 @@
               <p class="driver-rank-position is-loading" id="shaafici-driver-rank-position">Loading…</p>
             </div>
             <p class="driver-rank-congratulations" id="shaafici-driver-rank-congratulations"></p>
-            <section class="driver-rank-peers" id="shaafici-driver-rank-peers" aria-label="Other top-ranked signed-in drivers" hidden>
-              <div class="driver-rank-peers-heading"><h4>Other top drivers</h4><span>Signed-in drivers</span></div>
+            <section class="driver-rank-peers" id="shaafici-driver-rank-peers" aria-label="Signed-in drivers and delivered-order totals" hidden>
+              <div class="driver-rank-peers-heading"><h4>Drivers’ delivered orders</h4><span id="shaafici-driver-rank-peers-period"></span></div>
               <ol class="driver-rank-peers-list" id="shaafici-driver-rank-peers-list"></ol>
             </section>
           </article>

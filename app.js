@@ -3560,6 +3560,8 @@
     const congratulations = $("#shaafici-driver-rank-congratulations");
     const peersSection = $("#shaafici-driver-rank-peers");
     const peersList = $("#shaafici-driver-rank-peers-list");
+    const peersPeriod = $("#shaafici-driver-rank-peers-period");
+    peersPeriod.textContent = `${currentYear} · delivered`;
     renderDriverRankAvatar(cloudUser);
     position.textContent = "Loading…";
     position.classList.remove("is-empty", "is-error");
@@ -3576,26 +3578,28 @@
       if (requestId !== driverDeliveryRankRequest || cloudUser?.id !== userId || cloudRole !== "driver") return;
       const rankResult = Array.isArray(data) ? data[0] : null;
       if (!rankResult) throw new Error("No rank was returned for the linked driver.");
-      const topDrivers = rankResult.other_top_drivers == null ? [] : rankResult.other_top_drivers;
-      if (!Array.isArray(topDrivers) || topDrivers.length > 4) {
+      const allDrivers = rankResult.all_drivers;
+      if (!Array.isArray(allDrivers) || allDrivers.length > 5000) {
         throw new Error("The driver leaderboard response is invalid.");
       }
       const seenRanks = new Set();
-      const validTopDrivers = topDrivers.map((driver) => {
+      const validDrivers = allDrivers.map((driver) => {
         const driverRank = Number(driver?.driver_rank);
         const driverName = typeof driver?.driver_name === "string" ? driver.driver_name.trim() : "";
         const profilePhotoPath = typeof driver?.profile_photo_path === "string"
           ? driver.profile_photo_path.trim()
           : "";
-        if (!Number.isInteger(driverRank) || driverRank < 1 || driverRank > 4
+        const deliveredOrders = Number(driver?.delivered_orders);
+        if (!Number.isInteger(driverRank) || driverRank < 1
+          || !Number.isInteger(deliveredOrders) || deliveredOrders < 0
           || !driverName || seenRanks.has(driverRank)) {
           throw new Error("The driver leaderboard response is invalid.");
         }
         seenRanks.add(driverRank);
-        return { driverRank, driverName, profilePhotoPath };
+        return { driverRank, driverName, profilePhotoPath, deliveredOrders };
       });
-      validTopDrivers.sort((first, second) => first.driverRank - second.driverRank);
-      validTopDrivers.forEach((driver) => {
+      validDrivers.sort((first, second) => first.driverRank - second.driverRank);
+      validDrivers.forEach((driver) => {
         const item = document.createElement("li");
         const driverRank = document.createElement("span");
         driverRank.className = "driver-rank-peer-position";
@@ -3622,15 +3626,18 @@
         const driverName = document.createElement("span");
         driverName.className = "driver-rank-peer-name";
         driverName.textContent = driver.driverName;
-        item.append(driverRank, avatar, driverName);
+        const deliveredCount = document.createElement("span");
+        deliveredCount.className = "driver-rank-peer-count";
+        deliveredCount.textContent = `${driver.deliveredOrders} delivered`;
+        item.append(driverRank, avatar, driverName, deliveredCount);
         peersList.append(item);
       });
-      peersSection.hidden = validTopDrivers.length === 0;
+      peersSection.hidden = validDrivers.length === 0;
       if (rankResult.driver_rank == null) {
         position.classList.remove("is-loading", "is-error");
         position.classList.add("is-empty");
         position.textContent = "Not ranked yet";
-        congratulations.textContent = "Your first assigned order will place you in the all-time rankings.";
+        congratulations.textContent = `Your first assigned order will place you in the ${currentYear} rankings.`;
         return;
       }
       const rank = Number(rankResult.driver_rank);
@@ -3647,7 +3654,7 @@
       }
     } catch (error) {
       if (requestId !== driverDeliveryRankRequest || cloudUser?.id !== userId || cloudRole !== "driver") return;
-      console.error("Could not load the driver's all-time rank.", error);
+      console.error("Could not load the driver's current-year rank and delivery leaderboard.", error);
       peersList.replaceChildren();
       peersSection.hidden = true;
       position.classList.remove("is-loading", "is-empty");

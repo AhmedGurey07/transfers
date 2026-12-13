@@ -952,6 +952,7 @@ form button { font-size: 12px; }
 }
 .driver-rank-peer-avatar img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
 .driver-rank-peer-name { overflow: hidden; color: #34443a; font-size: 10px; font-weight: 700; text-overflow: ellipsis; white-space: nowrap; }
+.driver-rank-peer-count { flex: 0 0 auto; margin-left: auto; color: #286343; font-size: 10px; font-weight: 800; font-variant-numeric: tabular-nums; white-space: nowrap; }
 @media (max-width: 420px) {
   .driver-rank-card { padding: 15px; }
   .driver-rank-card .analytics-card-heading { gap: 8px; }
@@ -2794,6 +2795,7 @@ form .auth-field input::placeholder {
   html[data-theme="dark"] .driver-rank-peer-position { color: #b9e2c1; background: #263d2d; }
   html[data-theme="dark"] .driver-rank-peer-position[data-rank="1"] { color: #f0d283; background: #39321f; }
   html[data-theme="dark"] .driver-rank-peer-avatar { border-color: #385742; color: #b9e2c1; background: #263d2d; }
+  html[data-theme="dark"] .driver-rank-peer-count { color: #b9e2c1; }
   html[data-theme="dark"] :is(.eyebrow, .stat-label, .stat-foot, .main-footer,
     .sync-status, .empty-icon, .shortcut-arrow, .preview-label, .preview-contact span,
     .preview-contact small, .preview-created-by span, .preview-created-by strong,

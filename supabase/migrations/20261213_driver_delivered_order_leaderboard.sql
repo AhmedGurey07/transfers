@@ -42,7 +42,7 @@ as $$
           or order_record.data->>'deliveryConfirmationStatus' = 'approved'
       ))::bigint as delivered_orders
     from public.drivers as driver
-    join signed_in_drivers
+    left join signed_in_drivers
       on signed_in_drivers.phone_digits = regexp_replace(coalesce(driver.phone, ''), '[^0-9]', '', 'g')
     left join public.orders as order_record
       on order_record.location_id in (select location.id from public.workspace_locations as location)

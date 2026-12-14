@@ -1,0 +1,116 @@
+{
+  "version": 84,
+  "baseUrl": "https://ahmedgurey07.github.io/transfers/web-updates/v84/",
+  "files": [
+    {
+      "path": "app.js",
+      "sha256": "ee48e461e945c0c4ca520d4c64025740954c0949d0c425888a9e3c8641887a33",
+      "size": 561137
+    },
+    {
+      "path": "index.html",
+      "sha256": "66b187fdc239fa187e8bf8e319baab62c43cdc5d57c0008b31fa37134811a829",
+      "size": 89297
+    },
+    {
+      "path": "manifest.webmanifest",
+      "sha256": "19add60c1bbb7cc21b7e86ca5eb01316f795ed236ed3dd5cdb11420de8399fd1",
+      "size": 446
+    },
+    {
+      "path": "products.js",
+      "sha256": "744d903c6159b1ccd9a25ef87a29eb1c53c289dd867019cc0c2c6904426f3459",
+      "size": 179370
+    },
+    {
+      "path": "service-worker.js",
+      "sha256": "75b8ada2d34b5e8136be1c7d6a970c075ef05fd703dd90cb535dce711694b5b2",
+      "size": 3091
+    },
+    {
+      "path": "shaafici-app-icon.png",
+      "sha256": "2d0afd40f9d3f17224ece6c30a3ef8d84fc19199db21ff0e15c0d97a6d33c217",
+      "size": 178859
+    },
+    {
+      "path": "shaafici-logo.jpg",
+      "sha256": "8db3d0e3a452d1811f750e730ee276e3ac15abdb8c7815cf98977bc93a05b834",
+      "size": 7519
+    },
+    {
+      "path": "shaafici-logo.png",
+      "sha256": "ab0c191774a1b9f9eed6d864d83df05c0d0a364e5d57eda22b4220db390aac8e",
+      "size": 34131
+    },
+    {
+      "path": "shaafici-shortcut-logo.ico",
+      "sha256": "9f0fbe6ee5ac1c8fded239ee1c355571007f174f11dd555982911cccc8f27af3",
+      "size": 42929
+    },
+    {
+      "path": "shaafici-shortcut-logo.png",
+      "sha256": "c80db504308a594b3d50dbb4d880f90ceeb35817a01a9c3263a22ab88ce91ea1",
+      "size": 42907
+    },
+    {
+      "path": "shaafici-warehouse-200-logo-dark.png",
+      "sha256": "2023dc9c81f1fdc6c372ebde11836e267e92626e63c94c8726adaa2c79146507",
+      "size": 5104
+    },
+    {
+      "path": "shaafici-warehouse-200-logo.ico",
+      "sha256": "c7862268c5e8be1b95fd251cfee341dd47e9e3085be57c59238f53aa8dd29101",
+      "size": 6529
+    },
+    {
+      "path": "shaafici-warehouse-200-logo.png",
+      "sha256": "02b44e3d0491bdc8c41fbd15663d3082dc8a7be7c9895b47a9e5e88c01ddb465",
+      "size": 6507
+    },
+    {
+      "path": "shaafici-wordmark-dark.png",
+      "sha256": "639afea824eced6f0b437239774a248d9420203929c6e1b5f6539edad71dc161",
+      "size": 2926
+    },
+    {
+      "path": "shaafici-wordmark-light.png",
+      "sha256": "e7a7ce7fd419055b1a2ee89d1bac91410bcbda616b6e2e51edf660b625b182d8",
+      "size": 2976
+    },
+    {
+      "path": "styles.css",
+      "sha256": "baa42d7647e24109b4af2a67811c75720934f53a0c4bd168709424d0e01d5c6c",
+      "size": 184807
+    },
+    {
+      "path": "supabase-config.js",
+      "sha256": "3cf452f89ea54a35650a13de407df13ae326b6ba14ac57157dedcb89fd1800c6",
+      "size": 149
+    },
+    {
+      "path": "vendor/html2canvas/LICENSE",
+      "sha256": "f05e7a23a0fac811c9dc9bbc6ef4b05fe3a2ed475099fe00f6a5246440f5b30c",
+      "size": 1082
+    },
+    {
+      "path": "vendor/html2canvas/html2canvas.min.js",
+      "sha256": "4917b15ac829f7546ab1c053b06499786b45a053169f31f436c16c8eb821414e",
+      "size": 198708
+    },
+    {
+      "path": "vendor/pdfjs/LICENSE",
+      "sha256": "eb3d7b5485466acbd81f2b496f595ab637d2792e268206b27d99e793bdb67549",
+      "size": 10351
+    },
+    {
+      "path": "vendor/pdfjs/pdf.min.js",
+      "sha256": "86791280654fb3403853a2e3a39212941fd1c4af0c7e3608ae8f85cead458be0",
+      "size": 320025
+    },
+    {
+      "path": "vendor/pdfjs/pdf.worker.min.js",
+      "sha256": "6195a19b81679dfb8fbd6c387aa37cf212c83f02628d768d142925fddc3d88fb",
+      "size": 1087233
+    }
+  ]
+}

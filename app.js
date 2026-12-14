@@ -602,7 +602,53 @@
     return true;
   }
 
+  let catalogTakenRepairInProgress = false;
+  function repairNegativeCatalogTakenFromItemHistory() {
+    let repaired = false;
+    productCatalog.forEach((catalogItem) => {
+      const quantities = Array.isArray(catalogItem.quantities) ? catalogItem.quantities : [];
+      const taken = Array.isArray(catalogItem.taken) ? [...catalogItem.taken] : [];
+      const qtyItems = Array.isArray(catalogItem.qtyItems) ? catalogItem.qtyItems : [];
+      let itemRepaired = false;
+      quantities.forEach((_, stockIndex) => {
+        if (!(Number(taken[stockIndex]) < 0)) return;
+        const historyTaken = orders.reduce((total, order) => {
+          if (order.deletedAt
+            || normalizeOrderStatus(order.status) === "Cancelled"
+            || order.approvalStatus === "pending"
+            || isWarehouseTransfer(order)) return total;
+          return total + (order.items || []).reduce((itemTotal, orderItem) => {
+            const ordered = Number(orderItem.ordered);
+            if (!Number.isFinite(ordered) || ordered <= 0
+              || getCatalogProduct(orderItem.product, orderItem.qtyItem) !== catalogItem) return itemTotal;
+            const qtyItemIndex = qtyItems.findIndex((value) =>
+              sameCatalogQtyItem(value, orderItem.qtyItem));
+            const orderStockIndex = qtyItemIndex >= 0 ? qtyItemIndex : 0;
+            return orderStockIndex === stockIndex ? itemTotal + ordered : itemTotal;
+          }, 0);
+        }, 0);
+        if (historyTaken <= 0) return;
+        taken[stockIndex] = formatCatalogNumber(historyTaken);
+        itemRepaired = true;
+      });
+      if (!itemRepaired) return;
+      catalogItem.taken = taken;
+      recalculateCatalogProduct(catalogItem);
+      repaired = true;
+    });
+    if (!repaired || !cloudDeployment || !cloudUser || offlineReadOnly
+      || !hasWorkspacePermission("catalog.stock.manage") || catalogTakenRepairInProgress) return;
+    catalogTakenRepairInProgress = true;
+    void saveCatalogToCloud().catch((error) => {
+      console.error("Could not save repaired catalog TAKEN values.", error);
+      showToast(error.message || "Could not save the repaired catalog TAKEN values.");
+    }).finally(() => {
+      catalogTakenRepairInProgress = false;
+    });
+  }
+
   function renderProductCatalogTable({ preservePage = false } = {}) {
+    repairNegativeCatalogTakenFromItemHistory();
     catalogActionMenuCleanup?.();
     if (!preservePage) catalogPage = 1;
     const headings = $("#catalog-headings");
@@ -10943,7 +10989,8 @@
         return;
       }
     }
-    order.catalogTakenApplied = !pendingApproval && order.status !== "Cancelled";
+    order.catalogTakenApplied = !pendingApproval && order.status !== "Cancelled"
+      && orderCatalogChanges.length > 0;
     order.history = previousOrder ? [...previousOrder.history] : [];
     if (catalogChanged) {
       const historyChanges = new Map();

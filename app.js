@@ -603,52 +603,55 @@
   }
 
   let catalogTakenRepairInProgress = false;
-  function repairNegativeCatalogTakenFromItemHistory() {
-    let repaired = false;
+  function syncCatalogTakenWithItemHistory() {
+    let changed = false;
     productCatalog.forEach((catalogItem) => {
       const quantities = Array.isArray(catalogItem.quantities) ? catalogItem.quantities : [];
       const taken = Array.isArray(catalogItem.taken) ? [...catalogItem.taken] : [];
       const qtyItems = Array.isArray(catalogItem.qtyItems) ? catalogItem.qtyItems : [];
-      let itemRepaired = false;
       quantities.forEach((_, stockIndex) => {
-        if (!(Number(taken[stockIndex]) < 0)) return;
-        const historyTaken = orders.reduce((total, order) => {
-          if (order.deletedAt
-            || normalizeOrderStatus(order.status) === "Cancelled"
-            || order.approvalStatus === "pending"
-            || isWarehouseTransfer(order)) return total;
-          return total + (order.items || []).reduce((itemTotal, orderItem) => {
+        let historyTaken = 0;
+        let historyRows = 0;
+        orders.forEach((order) => {
+          if (order.deletedAt || !Number(order.createdAt) || isWarehouseTransfer(order)) return;
+          (order.items || []).forEach((orderItem) => {
             const ordered = Number(orderItem.ordered);
-            if (!Number.isFinite(ordered) || ordered <= 0
-              || getCatalogProduct(orderItem.product, orderItem.qtyItem) !== catalogItem) return itemTotal;
+            if (!Number.isFinite(ordered) || ordered <= 0) return;
+            const sameProduct = String(orderItem.product || "").trim().toLocaleLowerCase()
+              === String(catalogItem.product || "").trim().toLocaleLowerCase();
+            if (!sameProduct && getCatalogProduct(orderItem.product, orderItem.qtyItem) !== catalogItem) return;
             const qtyItemIndex = qtyItems.findIndex((value) =>
               sameCatalogQtyItem(value, orderItem.qtyItem));
             const orderStockIndex = qtyItemIndex >= 0 ? qtyItemIndex : 0;
-            return orderStockIndex === stockIndex ? itemTotal + ordered : itemTotal;
-          }, 0);
-        }, 0);
-        if (historyTaken <= 0) return;
-        taken[stockIndex] = formatCatalogNumber(historyTaken);
-        itemRepaired = true;
+            if (orderStockIndex !== stockIndex) return;
+            historyTaken += ordered;
+            historyRows += 1;
+          });
+        });
+        if (!historyRows) return;
+        const historyValue = formatCatalogNumber(historyTaken);
+        if (String(taken[stockIndex] ?? "") === historyValue) return;
+        taken[stockIndex] = historyValue;
+        changed = true;
       });
-      if (!itemRepaired) return;
+      if (!quantities.length || taken.every((value, index) =>
+        String(value ?? "") === String(catalogItem.taken?.[index] ?? ""))) return;
       catalogItem.taken = taken;
       recalculateCatalogProduct(catalogItem);
-      repaired = true;
     });
-    if (!repaired || !cloudDeployment || !cloudUser || offlineReadOnly
+    if (!changed || !cloudDeployment || !cloudUser || offlineReadOnly
       || !hasWorkspacePermission("catalog.stock.manage") || catalogTakenRepairInProgress) return;
     catalogTakenRepairInProgress = true;
     void saveCatalogToCloud().catch((error) => {
-      console.error("Could not save repaired catalog TAKEN values.", error);
-      showToast(error.message || "Could not save the repaired catalog TAKEN values.");
+      console.error("Could not save catalog TAKEN values from item history.", error);
+      showToast(error.message || "Could not save catalog TAKEN values from item history.");
     }).finally(() => {
       catalogTakenRepairInProgress = false;
     });
   }
 
   function renderProductCatalogTable({ preservePage = false } = {}) {
-    repairNegativeCatalogTakenFromItemHistory();
+    syncCatalogTakenWithItemHistory();
     catalogActionMenuCleanup?.();
     if (!preservePage) catalogPage = 1;
     const headings = $("#catalog-headings");

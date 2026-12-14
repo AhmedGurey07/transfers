@@ -612,21 +612,30 @@
       quantities.forEach((_, stockIndex) => {
         let historyTaken = 0;
         let historyRows = 0;
+        const addHistoryQuantity = (product, qtyItem, quantity) => {
+          const value = Number(quantity);
+          if (!Number.isFinite(value) || value < 0) return;
+          const sameProduct = String(product || "").trim().toLocaleLowerCase()
+            === String(catalogItem.product || "").trim().toLocaleLowerCase();
+          if (!sameProduct && getCatalogProduct(product, qtyItem) !== catalogItem) return;
+          const qtyItemIndex = qtyItems.findIndex((item) => sameCatalogQtyItem(item, qtyItem));
+          const historyStockIndex = qtyItemIndex >= 0 ? qtyItemIndex : 0;
+          if (historyStockIndex !== stockIndex) return;
+          historyTaken += value;
+          historyRows += 1;
+        };
         orders.forEach((order) => {
-          if (order.deletedAt || !Number(order.createdAt) || isWarehouseTransfer(order)) return;
+          if (order.deletedAt || !Number(order.createdAt)) return;
           (order.items || []).forEach((orderItem) => {
             const ordered = Number(orderItem.ordered);
-            if (!Number.isFinite(ordered) || ordered <= 0) return;
-            const sameProduct = String(orderItem.product || "").trim().toLocaleLowerCase()
-              === String(catalogItem.product || "").trim().toLocaleLowerCase();
-            if (!sameProduct && getCatalogProduct(orderItem.product, orderItem.qtyItem) !== catalogItem) return;
-            const qtyItemIndex = qtyItems.findIndex((value) =>
-              sameCatalogQtyItem(value, orderItem.qtyItem));
-            const orderStockIndex = qtyItemIndex >= 0 ? qtyItemIndex : 0;
-            if (orderStockIndex !== stockIndex) return;
-            historyTaken += ordered;
-            historyRows += 1;
+            if (ordered > 0) addHistoryQuantity(orderItem.product, orderItem.qtyItem, ordered);
           });
+        });
+        catalogAdjustments.forEach((adjustment) => {
+          const amount = Number(adjustment.amount);
+          if (Number.isFinite(amount)) {
+            addHistoryQuantity(adjustment.product, adjustment.qtyItem, Math.abs(amount));
+          }
         });
         if (!historyRows) return;
         const historyValue = formatCatalogNumber(historyTaken);

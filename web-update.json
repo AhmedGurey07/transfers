@@ -1,15 +1,15 @@
 {
-  "version": 85,
-  "baseUrl": "https://ahmedgurey07.github.io/transfers/web-updates/v85/",
+  "version": 86,
+  "baseUrl": "https://ahmedgurey07.github.io/transfers/web-updates/v86/",
   "files": [
     {
       "path": "app.js",
-      "sha256": "1520264e5d8a7d7cafc82ac3068eb19514b59654a120689c23b30514d5a32643",
-      "size": 549181
+      "sha256": "dfed386eb3ae953963755d0b7875337701389f52cedf97022b4eb08501162611",
+      "size": 549552
     },
     {
       "path": "index.html",
-      "sha256": "6d6ee7d38aec41c01c50097631713a5c68cbccd2643a6310cae958ee5b5219e5",
+      "sha256": "3e10224384b73d06973a0f22933e9aab14e010e006fd5aabf54fcea2fe4b0f49",
       "size": 88502
     },
     {
@@ -24,7 +24,7 @@
     },
     {
       "path": "service-worker.js",
-      "sha256": "04856d3ebd68b29a8ea3a32bae3310f5c9d7fb4b0075c364ea6ef1e02cb9d618",
+      "sha256": "69ca79c5281efe139e7a7ef96b652a92de0220b78bc4270d16ee3d5144e5097b",
       "size": 3000
     },
     {

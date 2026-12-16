@@ -3222,6 +3222,15 @@
       });
   }
 
+  async function loadPdfJsLibrary() {
+    if (!window.pdfjsLib) {
+      const bundledScript = new URL("vendor/pdfjs/pdf.min.js", location.href).href;
+      await loadExternalScript(bundledScript);
+    }
+    if (!window.pdfjsLib) throw new Error("The offline PDF reader did not initialize.");
+    return window.pdfjsLib;
+  }
+
   async function writeExcelWorkbook(headers, rows, sheetName, filename) {
     const xlsx = await loadXlsxLibrary();
     const worksheet = xlsx.utils.aoa_to_sheet([headers, ...rows]);
@@ -7050,9 +7059,9 @@
   }
 
   async function parseDeliverySlipPdf(buffer) {
-    if (!window.pdfjsLib) throw new Error("The offline PDF reader did not load. Reload the website and try again.");
-    window.pdfjsLib.GlobalWorkerOptions.workerSrc = "vendor/pdfjs/pdf.worker.min.js";
-    const document = await window.pdfjsLib.getDocument({
+    const pdfjsLib = await loadPdfJsLibrary();
+    pdfjsLib.GlobalWorkerOptions.workerSrc = "vendor/pdfjs/pdf.worker.min.js";
+    const document = await pdfjsLib.getDocument({
       data: new Uint8Array(buffer),
       useWorkerFetch: false,
       isEvalSupported: false

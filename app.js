@@ -334,9 +334,15 @@
   const catalogRemainingStock = new WeakMap();
   const catalogUomNValues = new WeakMap();
   const catalogProductIndexes = new WeakMap();
+  const orderSearchTextCache = new WeakMap();
+  const orderYearFilterCache = new WeakMap();
   let catalogReservationIndexOrders = null;
   let catalogReservationIndex = null;
   const TABLE_PAGE_SIZE = 20;
+  const ORDER_PAGE_SIZE = 50;
+  let ordersPage = 1;
+  let orderSearchTimer = 0;
+  let filteredOrdersCount = 0;
   const LOW_STOCK_MIN_UOM_N = 1;
   const LOW_STOCK_MAX_UOM_N = 20;
   const tablePaginationStates = new WeakMap();
@@ -497,16 +503,29 @@
   }
 
   function renderProductCatalogOptions() {
-    const catalogList = $("#product-catalog");
-    catalogList.replaceChildren(...productCatalog.map((item) => {
-      const option = document.createElement("option");
-      option.value = item.product;
-      return option;
-    }));
+    invalidateCatalogTakenHistorySync();
+    const activeView = $(".view.active")?.id;
+    if (activeView === "new-order-view" || activeView === "returned-tiles-view") {
+      renderCatalogAutocompleteOptions();
+    }
+    if (activeView === "catalog-view") {
+      renderCatalogFilterOptions();
+      renderCatalogFilterPanel();
+      renderProductCatalogTable();
+    }
+  }
+
+  function renderCatalogAutocompleteOptions() {
+    if (catalogAutocompleteDirty) {
+      const catalogList = $("#product-catalog");
+      catalogList.replaceChildren(...productCatalog.map((item) => {
+        const option = document.createElement("option");
+        option.value = item.product;
+        return option;
+      }));
+      catalogAutocompleteDirty = false;
+    }
     $("#catalog-count").textContent = productCatalog.length.toLocaleString("en");
-    renderCatalogFilterOptions();
-    renderCatalogFilterPanel();
-    renderProductCatalogTable();
   }
 
   const CATALOG_PAGE_SIZE = TABLE_PAGE_SIZE;
@@ -517,7 +536,8 @@
   ];
   let catalogPage = 1;
   let catalogActionMenuCleanup = null;
-  let catalogSearchFrame = 0;
+  let catalogSearchTimer = 0;
+  let catalogAutocompleteDirty = true;
 
   function getFilteredCatalogRows() {
     const query = $("#catalog-search").value.trim().toLocaleLowerCase();
@@ -603,42 +623,74 @@
   }
 
   let catalogTakenRepairInProgress = false;
+  let catalogTakenHistorySyncDirty = true;
+  let catalogTakenHistorySyncOrders = null;
+  let catalogTakenHistorySyncProducts = null;
+  let catalogTakenHistorySyncAdjustments = null;
+
+  function invalidateCatalogTakenHistorySync() {
+    catalogTakenHistorySyncDirty = true;
+    catalogAutocompleteDirty = true;
+  }
+
   function syncCatalogTakenWithItemHistory() {
+    if (!catalogTakenHistorySyncDirty
+      && catalogTakenHistorySyncOrders === orders
+      && catalogTakenHistorySyncProducts === productCatalog
+      && catalogTakenHistorySyncAdjustments === catalogAdjustments) return;
     let changed = false;
+    const catalogByNormalizedName = new Map();
+    productCatalog.forEach((catalogItem) => {
+      const name = String(catalogItem.product || "").trim().toLocaleLowerCase();
+      const matches = catalogByNormalizedName.get(name) || [];
+      matches.push(catalogItem);
+      catalogByNormalizedName.set(name, matches);
+    });
+    const historyByProduct = new Map();
+    const addHistoryQuantity = (product, qtyItem, quantity) => {
+      const value = Number(quantity);
+      if (!Number.isFinite(value) || value < 0) return;
+      const normalizedName = String(product || "").trim().toLocaleLowerCase();
+      const exactMatches = catalogByNormalizedName.get(normalizedName);
+      const matches = exactMatches?.length
+        ? exactMatches
+        : [getCatalogProduct(product, qtyItem)].filter(Boolean);
+      matches.forEach((catalogItem) => {
+        const quantities = Array.isArray(catalogItem.quantities) ? catalogItem.quantities : [];
+        const qtyItems = Array.isArray(catalogItem.qtyItems) ? catalogItem.qtyItems : [];
+        const qtyItemIndex = qtyItems.findIndex((item) => sameCatalogQtyItem(item, qtyItem));
+        const stockIndex = qtyItemIndex >= 0 ? qtyItemIndex : 0;
+        if (stockIndex >= quantities.length) return;
+        let history = historyByProduct.get(catalogItem);
+        if (!history) {
+          history = { totals: [], rows: [] };
+          historyByProduct.set(catalogItem, history);
+        }
+        history.totals[stockIndex] = (history.totals[stockIndex] || 0) + value;
+        history.rows[stockIndex] = (history.rows[stockIndex] || 0) + 1;
+      });
+    };
+    orders.forEach((order) => {
+      if (order.deletedAt || !Number(order.createdAt)) return;
+      (order.items || []).forEach((orderItem) => {
+        const ordered = Number(orderItem.ordered);
+        if (ordered > 0) addHistoryQuantity(orderItem.product, orderItem.qtyItem, ordered);
+      });
+    });
+    catalogAdjustments.forEach((adjustment) => {
+      const amount = Number(adjustment.amount);
+      if (Number.isFinite(amount)) {
+        addHistoryQuantity(adjustment.product, adjustment.qtyItem, Math.abs(amount));
+      }
+    });
+
     productCatalog.forEach((catalogItem) => {
       const quantities = Array.isArray(catalogItem.quantities) ? catalogItem.quantities : [];
       const taken = Array.isArray(catalogItem.taken) ? [...catalogItem.taken] : [];
-      const qtyItems = Array.isArray(catalogItem.qtyItems) ? catalogItem.qtyItems : [];
+      const history = historyByProduct.get(catalogItem);
       quantities.forEach((_, stockIndex) => {
-        let historyTaken = 0;
-        let historyRows = 0;
-        const addHistoryQuantity = (product, qtyItem, quantity) => {
-          const value = Number(quantity);
-          if (!Number.isFinite(value) || value < 0) return;
-          const sameProduct = String(product || "").trim().toLocaleLowerCase()
-            === String(catalogItem.product || "").trim().toLocaleLowerCase();
-          if (!sameProduct && getCatalogProduct(product, qtyItem) !== catalogItem) return;
-          const qtyItemIndex = qtyItems.findIndex((item) => sameCatalogQtyItem(item, qtyItem));
-          const historyStockIndex = qtyItemIndex >= 0 ? qtyItemIndex : 0;
-          if (historyStockIndex !== stockIndex) return;
-          historyTaken += value;
-          historyRows += 1;
-        };
-        orders.forEach((order) => {
-          if (order.deletedAt || !Number(order.createdAt)) return;
-          (order.items || []).forEach((orderItem) => {
-            const ordered = Number(orderItem.ordered);
-            if (ordered > 0) addHistoryQuantity(orderItem.product, orderItem.qtyItem, ordered);
-          });
-        });
-        catalogAdjustments.forEach((adjustment) => {
-          const amount = Number(adjustment.amount);
-          if (Number.isFinite(amount)) {
-            addHistoryQuantity(adjustment.product, adjustment.qtyItem, Math.abs(amount));
-          }
-        });
-        if (!historyRows) return;
-        const historyValue = formatCatalogNumber(historyTaken);
+        if (!history?.rows[stockIndex]) return;
+        const historyValue = formatCatalogNumber(history.totals[stockIndex] || 0);
         if (String(taken[stockIndex] ?? "") === historyValue) return;
         taken[stockIndex] = historyValue;
         changed = true;
@@ -648,6 +700,10 @@
       catalogItem.taken = taken;
       recalculateCatalogProduct(catalogItem);
     });
+    catalogTakenHistorySyncDirty = false;
+    catalogTakenHistorySyncOrders = orders;
+    catalogTakenHistorySyncProducts = productCatalog;
+    catalogTakenHistorySyncAdjustments = catalogAdjustments;
     if (!changed || !cloudDeployment || !cloudUser || offlineReadOnly
       || !hasWorkspacePermission("catalog.stock.manage") || catalogTakenRepairInProgress) return;
     catalogTakenRepairInProgress = true;
@@ -899,11 +955,11 @@
 
   function scheduleCatalogSearchRender() {
     catalogPage = 1;
-    if (catalogSearchFrame) window.cancelAnimationFrame(catalogSearchFrame);
-    catalogSearchFrame = window.requestAnimationFrame(() => {
-      catalogSearchFrame = 0;
+    window.clearTimeout(catalogSearchTimer);
+    catalogSearchTimer = window.setTimeout(() => {
+      catalogSearchTimer = 0;
       renderProductCatalogTable({ preservePage: true });
-    });
+    }, 120);
   }
 
   async function deleteCatalogProduct(index) {
@@ -1004,7 +1060,7 @@
   }
 
   function addTablePagination(container, tableScroll, tbody) {
-    if (!tbody || ["catalog-products", "recent-orders"].includes(tbody.id)) return;
+    if (!tbody || ["all-orders", "catalog-products", "recent-orders"].includes(tbody.id)) return;
     const controls = document.createElement("nav");
     controls.className = "table-pagination";
     controls.setAttribute("aria-label", "Table pages");
@@ -1300,7 +1356,7 @@
     actions.append(selectAll, clearAll, apply);
     menu.append(search, list, actions);
     heading.append(menu);
-    search.addEventListener("input", renderValues);
+    search.addEventListener("input", debounceRender(renderValues));
     renderValues();
     search.focus();
   }
@@ -2383,10 +2439,9 @@
       };
     });
     renderProductCatalogOptions();
-    renderCatalogFilterOptions();
     updateCatalogUploadCount();
     updateConverter();
-    refreshPreview();
+    if ($("#print-preview-view").classList.contains("active")) refreshPreview();
   }
 
   function clearCatalogForLocation() {
@@ -3240,16 +3295,35 @@
   }
 
   function renderLoadedWorkspaceData() {
-    renderDataYearSelector();
     renderSavedDrivers();
+    syncCatalogTakenWithItemHistory();
     renderOverview();
-    renderAllOrders();
     renderUnassignedOrders();
-    renderHistory();
-    if ($("#catalog-view").classList.contains("active")) renderProductCatalogTable();
-    if ($("#returned-tiles-view").classList.contains("active")) renderReturnedTiles();
-    if ($("#reports-view").classList.contains("active")) renderReports();
-    refreshPreview();
+    renderActiveWorkspaceView();
+  }
+
+  function renderActiveWorkspaceView() {
+    const activeView = $(".view.active")?.id.replace(/-view$/, "") || "overview";
+    if (activeView === "orders") renderAllOrders();
+    else if (activeView === "history") renderHistory();
+    else if (activeView === "catalog") {
+      renderCatalogFilterOptions();
+      renderCatalogFilterPanel();
+      renderProductCatalogTable();
+    } else if (activeView === "new-order") {
+      renderCatalogAutocompleteOptions();
+    } else if (activeView === "returned-tiles") {
+      renderCatalogAutocompleteOptions();
+      renderReturnedTiles();
+    } else if (activeView === "reports") renderReports();
+    else if (activeView === "transfer-history") renderTransferHistory();
+    else if (activeView === "item-history") renderItemHistory();
+    else if (activeView === "product-uploads") renderCatalogUploadHistory();
+    else if (activeView === "drivers") {
+      renderDriverDirectory();
+      if (!$("#driver-order-totals-panel").hidden) renderDriverOrderTotals();
+      if (!$("#shaafici-driver-panel").hidden) renderShaaficiDrivers();
+    } else if (activeView === "print-preview") refreshPreview();
   }
 
   async function fetchPagedOrderRows(columns, { locationId = "", includeUnassigned = false } = {}) {
@@ -3611,8 +3685,6 @@
     catalogApprovals = [];
     selectedShaaficiDriverPhone = drivers[0].phone;
     selectedShaaficiOrderIndex = 0;
-    renderSavedDrivers();
-    renderAllOrders();
     void loadDriverDeliveryRank();
     setSyncStatus("Online · showing orders assigned to your linked driver.");
     await saveOfflineSnapshot();
@@ -4677,7 +4749,7 @@
         }
         if (cloudRole === "driver") await loadDriverCloudData();
         else {
-          await loadCloudData(false, { saveSnapshot: false });
+          await loadCloudData(false, { render: false, saveSnapshot: false });
           void applyYesterdayOrderTransfers();
         }
         offlineReadOnly = false;
@@ -4687,6 +4759,7 @@
         $("#app-shell").hidden = false;
         $("#storage-description").textContent = `Signed in as ${user.email || "workspace member"}.`;
         renderLoadedApp();
+        setSyncStatus("Online · orders and drivers sync across signed-in devices.");
         subscribeToCloudChanges();
         void saveOfflineSnapshot();
         void loadWorkspaceMessages();
@@ -5009,6 +5082,16 @@
   };
   const $ = (selector, root = document) => root.querySelector(selector);
   const $$ = (selector, root = document) => [...root.querySelectorAll(selector)];
+  function debounceRender(callback, delay = 120) {
+    let timer = 0;
+    return (...args) => {
+      window.clearTimeout(timer);
+      timer = window.setTimeout(() => {
+        timer = 0;
+        callback(...args);
+      }, delay);
+    };
+  }
   const form = $("#order-form");
   const itemsBody = $("#items-body");
   let needsMoneyDataCleanup = false;
@@ -7312,11 +7395,19 @@
       if (cloudRole === "owner") void loadSentWorkspaceMessages();
     }
     if (name === "reports") renderReports();
-    if (name === "catalog") renderProductCatalogTable();
+    if (name === "catalog") {
+      renderCatalogFilterOptions();
+      renderCatalogFilterPanel();
+      renderProductCatalogTable();
+    }
     if (name === "transfer-history") renderTransferHistory();
     if (name === "item-history") renderItemHistory();
     if (name === "product-uploads") renderCatalogUploadHistory();
-    if (name === "returned-tiles") renderReturnedTiles();
+    if (name === "returned-tiles") {
+      renderCatalogAutocompleteOptions();
+      renderReturnedTiles();
+    }
+    if (name === "new-order") renderCatalogAutocompleteOptions();
     if (name === "drivers") {
       renderDriverDirectory();
       if (!$("#driver-order-totals-panel").hidden) renderDriverOrderTotals();
@@ -8837,15 +8928,54 @@
     return String(order[key] || "").toLocaleLowerCase();
   }
 
+  function compareOrders(a, b) {
+    const first = orderSortValue(a, orderSort.key);
+    const second = orderSortValue(b, orderSort.key);
+    const comparison = typeof first === "number" && typeof second === "number"
+      ? first - second
+      : String(first).localeCompare(String(second), undefined, { numeric: true, sensitivity: "base" });
+    return (orderSort.direction === "asc" ? 1 : -1)
+      * (comparison || (Number(b.createdAt) || 0) - (Number(a.createdAt) || 0));
+  }
+
   function sortOrders(list) {
-    return [...list].sort((a, b) => {
-      const first = orderSortValue(a, orderSort.key);
-      const second = orderSortValue(b, orderSort.key);
-      const comparison = typeof first === "number" && typeof second === "number"
-        ? first - second
-        : String(first).localeCompare(String(second), undefined, { numeric: true, sensitivity: "base" });
-      return (orderSort.direction === "asc" ? 1 : -1) * (comparison || (Number(b.createdAt) || 0) - (Number(a.createdAt) || 0));
-    });
+    return [...list].sort(compareOrders);
+  }
+
+  function firstSortedOrders(list, limit) {
+    const result = [];
+    for (const order of list) {
+      let low = 0;
+      let high = result.length;
+      while (low < high) {
+        const middle = Math.floor((low + high) / 2);
+        if (compareOrders(order, result[middle]) < 0) high = middle;
+        else low = middle + 1;
+      }
+      if (low >= limit) continue;
+      result.splice(low, 0, order);
+      if (result.length > limit) result.pop();
+    }
+    return result;
+  }
+
+  function orderSearchTextFor(order, includeDeliveryDetails) {
+    let cached = orderSearchTextCache.get(order);
+    if (!cached) {
+      const beforeDelivery = [
+        order.id, order.customer, order.transferId, order.category, order.branch, order.driver,
+        orderDateKey(order), formatOrderDate(order.date, order.createdAt)
+      ];
+      const products = (order.items || []).map((item) => item.product);
+      const base = [...beforeDelivery, ...products]
+        .map((value) => String(value || "")).join(" ").toLocaleLowerCase();
+      const withDeliveryDetails = [
+        ...beforeDelivery, order.deliveredTo, order.deliveredToPhone, order.deliveryNote, ...products
+      ].map((value) => String(value || "")).join(" ").toLocaleLowerCase();
+      cached = { base, withDeliveryDetails };
+      orderSearchTextCache.set(order, cached);
+    }
+    return includeDeliveryDetails ? cached.withDeliveryDetails : cached.base;
   }
 
   function orderDateKey(order) {
@@ -8881,8 +9011,15 @@
   }
 
   function ordersForSelectedDataYear(orderList = orders, includeCarryovers = false) {
+    let cachedYears = orderYearFilterCache.get(orderList);
+    if (!cachedYears) {
+      cachedYears = new Map();
+      orderYearFilterCache.set(orderList, cachedYears);
+    }
+    const cacheKey = `${selectedDataYear}:${includeCarryovers}`;
+    if (cachedYears.has(cacheKey)) return cachedYears.get(cacheKey);
     const currentYear = String(new Date().getFullYear());
-    return orderList.filter((order) => {
+    const filtered = orderList.filter((order) => {
       if (order.deletedAt) return false;
       const year = dataYearFromDate(orderDateKey(order));
       if (matchesSelectedDataYear(year)) return true;
@@ -8892,6 +9029,8 @@
         && Number(year) < Number(currentYear)
         && ["Pending", "In progress"].includes(normalizeOrderStatus(order.status));
     });
+    cachedYears.set(cacheKey, filtered);
+    return filtered;
   }
 
   function renderDataYearSelector() {
@@ -9101,7 +9240,18 @@
     const yearOrders = ordersForSelectedDataYear(activeOrders);
     const workOrders = ordersForSelectedDataYear(activeOrders, true);
     renderOverviewAnalytics(yearOrders);
-    const sorted = sortOrders(workOrders);
+    const sorted = firstSortedOrders(workOrders, 5);
+    let lowStockCount = 0;
+    let endedProductCount = 0;
+    let criticalStockCount = 0;
+    productCatalog.forEach((item) => {
+      const ended = isCatalogEnded(item);
+      if (ended) endedProductCount += 1;
+      else if (catalogUomNValuesFor(item).some((value) =>
+        value >= LOW_STOCK_MIN_UOM_N && value <= LOW_STOCK_MAX_UOM_N
+      )) lowStockCount += 1;
+      if (isCatalogCritical(item)) criticalStockCount += 1;
+    });
     $("#stat-total").textContent = String(yearOrders.length);
     $("#stat-items").textContent = productCatalog.length.toLocaleString("en");
     $("#stat-pending").textContent = String(yearOrders.filter((order) => normalizeOrderStatus(order.status) === "Pending").length);
@@ -9109,9 +9259,9 @@
     $("#stat-delivered").textContent = String(yearOrders.filter((order) => normalizeOrderStatus(order.status) === "Delivered").length);
     $("#stat-cancelled").textContent = String(yearOrders.filter((order) => normalizeOrderStatus(order.status) === "Cancelled").length);
     $("#stat-overdue").textContent = String(yearOrders.filter(isOrderOverdue).length);
-    $("#stat-low-stock").textContent = String(productCatalog.filter(isCatalogLowStock).length);
-    $("#stat-ended-products").textContent = String(productCatalog.filter(isCatalogEnded).length);
-    $("#stat-critical-stock").textContent = String(productCatalog.filter(isCatalogCritical).length);
+    $("#stat-low-stock").textContent = String(lowStockCount);
+    $("#stat-ended-products").textContent = String(endedProductCount);
+    $("#stat-critical-stock").textContent = String(criticalStockCount);
     $("#nav-order-count").textContent = String(countOrdersForSelectedDates(activeOrders));
     const target = $("#recent-orders");
     target.replaceChildren(...sorted.slice(0, 5).map(orderRow));
@@ -9351,17 +9501,13 @@
         && (!to || orderDate <= to)
         && (!branch || String(order.branch || "").toLocaleLowerCase().includes(branch))
         && (!driver || String(order.driver || "").toLocaleLowerCase().includes(driver))
-        && [
-          order.id, order.customer, order.transferId, order.category, order.branch, order.driver,
-          orderDateKey(order), formatOrderDate(order.date, order.createdAt),
-          ...(canReviewDeliveryDetails ? [order.deliveredTo, order.deliveredToPhone, order.deliveryNote] : []),
-          ...(order.items || []).map((item) => item.product)
-        ].map((value) => String(value || "")).join(" ").toLocaleLowerCase().includes(query);
+        && orderSearchTextFor(order, canReviewDeliveryDetails).includes(query);
     });
+    filteredOrdersCount = filtered.length;
     const driverNotesDate = $("#driver-notes-date-filter").value;
     const driverNotesQuery = $("#driver-notes-search").value.trim().toLocaleLowerCase();
     const driverNotesSearchActive = Boolean(driverNotesQuery || driverNotesDate || query || from || to);
-    const driverNoteOrders = canReviewDeliveryDetails
+    const driverNoteOrders = canReviewDeliveryDetails && driverNotesPanelOpen
       ? filtered.filter((order) => String(order.deliveryNote || "").trim()
         && (!order.driverNoteReceivedAt || driverNotesSearchActive)
         && (!driverNotesDate || orderDateKey(order) === driverNotesDate)
@@ -9387,57 +9533,107 @@
       if (!right) return -1;
       return right.localeCompare(left);
     });
+    const orderedFiltered = dateKeys.flatMap((date) =>
+      sortOrders(ordersByDate.get(date)).map((order) => ({ date, order }))
+    );
+    const pageCount = Math.max(1, Math.ceil(orderedFiltered.length / ORDER_PAGE_SIZE));
+    ordersPage = Math.min(Math.max(1, ordersPage), pageCount);
+    const pageStart = (ordersPage - 1) * ORDER_PAGE_SIZE;
+    const pageEnd = Math.min(pageStart + ORDER_PAGE_SIZE, orderedFiltered.length);
     const rows = [];
-    dateKeys.forEach((date) => {
-      const dateOrders = sortOrders(ordersByDate.get(date));
-      const groupRow = document.createElement("tr");
-      groupRow.className = "order-day-group-row";
-      const groupCell = document.createElement("td");
-      groupCell.className = "order-day-group-cell";
-      groupCell.colSpan = 6;
-      const groupContent = document.createElement("div");
-      groupContent.className = "order-day-group-content";
-      if (date) {
-        const dateButton = document.createElement("button");
-        dateButton.type = "button";
-        dateButton.className = "order-day-group-filter";
-        dateButton.textContent = formatDate(date);
-        dateButton.title = `Show only orders from ${formatDate(date)}`;
-        dateButton.setAttribute("aria-label", `Show only orders from ${formatDate(date)}`);
-        dateButton.setAttribute("aria-pressed", String(
-          from === date && to === date
-        ));
-        dateButton.addEventListener("click", () => {
-          $("#order-date-from-filter").value = date;
-          $("#order-date-to-filter").value = date;
-          renderAllOrders();
-        });
-        groupContent.append(dateButton);
-      } else {
-        const undatedLabel = document.createElement("strong");
-        undatedLabel.textContent = "Date not recorded";
-        groupContent.append(undatedLabel);
+    let previousDate = null;
+    let hasPreviousDate = false;
+    orderedFiltered.slice(pageStart, pageEnd).forEach(({ date, order }) => {
+      if (!hasPreviousDate || date !== previousDate) {
+        const dateOrders = ordersByDate.get(date);
+        const groupRow = document.createElement("tr");
+        groupRow.className = "order-day-group-row";
+        const groupCell = document.createElement("td");
+        groupCell.className = "order-day-group-cell";
+        groupCell.colSpan = 6;
+        const groupContent = document.createElement("div");
+        groupContent.className = "order-day-group-content";
+        if (date) {
+          const dateButton = document.createElement("button");
+          dateButton.type = "button";
+          dateButton.className = "order-day-group-filter";
+          dateButton.textContent = formatDate(date);
+          dateButton.title = `Show only orders from ${formatDate(date)}`;
+          dateButton.setAttribute("aria-label", `Show only orders from ${formatDate(date)}`);
+          dateButton.setAttribute("aria-pressed", String(
+            from === date && to === date
+          ));
+          dateButton.addEventListener("click", () => {
+            $("#order-date-from-filter").value = date;
+            $("#order-date-to-filter").value = date;
+            ordersPage = 1;
+            renderAllOrders();
+          });
+          groupContent.append(dateButton);
+        } else {
+          const undatedLabel = document.createElement("strong");
+          undatedLabel.textContent = "Date not recorded";
+          groupContent.append(undatedLabel);
+        }
+        const groupCount = document.createElement("span");
+        groupCount.className = "order-day-group-count";
+        groupCount.textContent = `${dateOrders.length} ${dateOrders.length === 1 ? "order" : "orders"}`;
+        groupContent.append(groupCount);
+        if (date && selectedDataYear === String(new Date().getFullYear())
+          && Number(dataYearFromDate(date)) < Number(selectedDataYear)) {
+          const carryover = document.createElement("span");
+          carryover.className = "order-year-carryover";
+          carryover.textContent = "Previous-year carryover";
+          groupContent.append(carryover);
+        }
+        groupCell.append(groupContent);
+        groupRow.append(groupCell);
+        rows.push(groupRow);
+        previousDate = date;
+        hasPreviousDate = true;
       }
-      const groupCount = document.createElement("span");
-      groupCount.className = "order-day-group-count";
-      groupCount.textContent = `${dateOrders.length} ${dateOrders.length === 1 ? "order" : "orders"}`;
-      groupContent.append(groupCount);
-      if (date && selectedDataYear === String(new Date().getFullYear())
-        && Number(dataYearFromDate(date)) < Number(selectedDataYear)) {
-        const carryover = document.createElement("span");
-        carryover.className = "order-year-carryover";
-        carryover.textContent = "Previous-year carryover";
-        groupContent.append(carryover);
-      }
-      groupCell.append(groupContent);
-      groupRow.append(groupCell);
-      rows.push(groupRow, ...dateOrders.map(orderRow));
+      rows.push(orderRow(order));
     });
     target.replaceChildren(...rows);
     labelTableRows(target);
     $("#orders-empty").hidden = filtered.length > 0;
+    const pagination = $("#orders-pagination");
+    pagination.hidden = filtered.length === 0;
+    $("#orders-page-status").textContent = filtered.length
+      ? `Showing ${pageStart + 1}–${pageEnd} of ${filtered.length.toLocaleString("en")} orders`
+      : "No orders";
+    $("#orders-page-first").disabled = ordersPage <= 1;
+    $("#orders-page-previous").disabled = ordersPage <= 1;
+    $("#orders-page-next").disabled = ordersPage >= pageCount;
+    $("#orders-page-last").disabled = ordersPage >= pageCount;
     updateOrderSortHeaders();
     renderApprovalRequests();
+  }
+
+  function renderOrdersFromFirstPage() {
+    window.clearTimeout(orderSearchTimer);
+    orderSearchTimer = 0;
+    ordersPage = 1;
+    renderAllOrders();
+  }
+
+  function scheduleOrderSearchRender() {
+    ordersPage = 1;
+    window.clearTimeout(orderSearchTimer);
+    orderSearchTimer = window.setTimeout(() => {
+      orderSearchTimer = 0;
+      renderAllOrders();
+    }, 120);
+  }
+
+  function setOrdersPage(page) {
+    window.clearTimeout(orderSearchTimer);
+    orderSearchTimer = 0;
+    ordersPage = Math.min(
+      Math.max(1, page),
+      Math.max(1, Math.ceil(filteredOrdersCount / ORDER_PAGE_SIZE))
+    );
+    renderAllOrders();
   }
 
   function showOrderHistory(id) {
@@ -11032,7 +11228,11 @@
     } else recordOrderHistory(order, "Order created", "Order saved.");
     orders = [...orders];
     if (index >= 0) orders[index] = order;
-    else orders.push(order);
+    else {
+      orders.push(order);
+      orderYearFilterCache.delete(orders);
+      invalidateCatalogTakenHistorySync();
+    }
     if (!await persistOrders(order)) {
       orders = previousOrders;
       if (catalogChanged) {
@@ -11426,7 +11626,16 @@
     catalogUploadResultNames = null;
     renderProductCatalogTable();
   });
-  $("#history-search").addEventListener("input", renderHistory);
+  const scheduleHistoryRender = debounceRender(renderHistory);
+  const scheduleReportRender = debounceRender(renderReports);
+  const scheduleTransferHistoryRender = debounceRender(renderTransferHistory);
+  const scheduleItemHistoryRender = debounceRender(renderItemHistory);
+  const scheduleDriverDirectoryRender = debounceRender(renderDriverDirectory);
+  const scheduleDriverOrderTotalsRender = debounceRender(renderDriverOrderTotals);
+  const scheduleShaaficiDriversRender = debounceRender(renderShaaficiDrivers);
+  const scheduleReturnedTilesRender = debounceRender(renderReturnedTiles);
+  const scheduleCatalogTableRender = debounceRender(renderProductCatalogTable);
+  $("#history-search").addEventListener("input", scheduleHistoryRender);
   $("#notifications-mark-read").addEventListener("click", markNotificationsRead);
   $("#workspace-data-year").addEventListener("change", (event) => {
     selectedDataYear = event.currentTarget.value;
@@ -11447,7 +11656,7 @@
   });
   $("#messages-mark-read").addEventListener("click", markWorkspaceMessagesRead);
   ["report-date-from", "report-date-to", "report-product-filter", "report-branch-filter"]
-    .forEach((id) => $(`#${id}`).addEventListener("input", renderReports));
+    .forEach((id) => $(`#${id}`).addEventListener("input", scheduleReportRender));
   $("#report-clear-filters").addEventListener("click", () => {
     $("#report-date-from").value = "";
     $("#report-date-to").value = "";
@@ -11456,7 +11665,7 @@
     renderReports();
   });
   $("#export-report").addEventListener("click", exportReportExcel);
-  $("#transfer-history-search").addEventListener("input", renderTransferHistory);
+  $("#transfer-history-search").addEventListener("input", scheduleTransferHistoryRender);
   $("#transfer-history-date").addEventListener("change", renderTransferHistory);
   $("#transfer-history-clear-date").addEventListener("click", () => {
     $("#transfer-history-date").value = "";
@@ -11464,7 +11673,7 @@
   });
   $("#item-history-search").addEventListener("input", () => {
     itemHistoryProductFilter = "";
-    renderItemHistory();
+    scheduleItemHistoryRender();
   });
   $("#catalog-upload-batch-select").addEventListener("change", (event) => {
     selectedCatalogUploadBatchId = event.target.value;
@@ -11539,8 +11748,8 @@
     driversDirectoryVisible = !driversDirectoryVisible;
     renderDriverDirectory();
   });
-  $("#drivers-directory-search").addEventListener("input", renderDriverDirectory);
-  $("#driver-order-totals-search").addEventListener("input", renderDriverOrderTotals);
+  $("#drivers-directory-search").addEventListener("input", scheduleDriverDirectoryRender);
+  $("#driver-order-totals-search").addEventListener("input", scheduleDriverOrderTotalsRender);
   $("#driver-order-totals-sort").addEventListener("change", renderDriverOrderTotals);
   $("#export-driver-order-totals").addEventListener("click", exportDriverOrderTotalsExcel);
   $("#show-shaafici-drivers").addEventListener("click", (event) => {
@@ -11604,8 +11813,8 @@
       $("#shaafici-driver-delivery-list").scrollIntoView({ behavior: "smooth", block: "center" });
     });
   });
-  $("#shaafici-driver-delivery-search").addEventListener("input", renderShaaficiDrivers);
-  $("#shaafici-driver-search").addEventListener("input", renderShaaficiDrivers);
+  $("#shaafici-driver-delivery-search").addEventListener("input", scheduleShaaficiDriversRender);
+  $("#shaafici-driver-search").addEventListener("input", scheduleShaaficiDriversRender);
   $("#shaafici-driver-delivery-form").addEventListener("submit", submitShaaficiDriverDelivery);
   $("#shaafici-driver-take").addEventListener("click", markShaaficiDriverOrderTaken);
   $("#order-driver").addEventListener("focus", () => renderDriverSuggestions($("#order-driver").value));
@@ -11843,10 +12052,10 @@
   });
   $("#returned-tile-form").addEventListener("submit", saveReturnedTile);
   $("#cancel-returned-tile-edit").addEventListener("click", closeReturnedTileEdit);
-  $("#returned-tiles-search").addEventListener("input", renderReturnedTiles);
+  $("#returned-tiles-search").addEventListener("input", scheduleReturnedTilesRender);
   $("#export-returned-tiles").addEventListener("click", exportVisibleReturnedTiles);
   $(".returned-tiles-column-filters").addEventListener("input", (event) => {
-    if (event.target.matches("[data-returned-tile-filter]")) renderReturnedTiles();
+    if (event.target.matches("[data-returned-tile-filter]")) scheduleReturnedTilesRender();
   });
   $("#import-returned-tiles").addEventListener("click", () => $("#returned-tiles-file").click());
   $("#returned-tiles-file").addEventListener("change", (event) => {
@@ -11858,34 +12067,40 @@
     $(`#catalog-edit-${field}`).addEventListener("input", updateCatalogDerivedFields);
   });
   ["order-search", "order-branch-filter", "order-driver-filter"]
-    .forEach((id) => $(`#${id}`).addEventListener("input", renderAllOrders));
-  $("#status-filter").addEventListener("change", renderAllOrders);
+    .forEach((id) => $(`#${id}`).addEventListener("input", scheduleOrderSearchRender));
+  $("#status-filter").addEventListener("change", renderOrdersFromFirstPage);
   $("#toggle-driver-notes").addEventListener("click", () => {
     driverNotesPanelOpen = !driverNotesPanelOpen;
     renderAllOrders();
   });
-  $("#driver-notes-search").addEventListener("input", renderAllOrders);
-  $("#driver-notes-date-filter").addEventListener("input", renderAllOrders);
-  $("#driver-notes-date-filter").addEventListener("change", renderAllOrders);
+  $("#driver-notes-search").addEventListener("input", scheduleOrderSearchRender);
+  $("#driver-notes-date-filter").addEventListener("input", scheduleOrderSearchRender);
+  $("#driver-notes-date-filter").addEventListener("change", renderOrdersFromFirstPage);
   $("#clear-driver-notes-date-filter").addEventListener("click", () => {
     $("#driver-notes-date-filter").value = "";
-    renderAllOrders();
+    renderOrdersFromFirstPage();
   });
   ["order-date-from-filter", "order-date-to-filter"].forEach((id) => {
     const input = $(`#${id}`);
-    input.addEventListener("input", renderAllOrders);
-    input.addEventListener("change", renderAllOrders);
+    input.addEventListener("input", renderOrdersFromFirstPage);
+    input.addEventListener("change", renderOrdersFromFirstPage);
   });
   $("#today-orders-filter").addEventListener("click", () => {
     const today = dateValue();
     $("#order-date-from-filter").value = today;
     $("#order-date-to-filter").value = today;
-    renderAllOrders();
+    renderOrdersFromFirstPage();
   });
   $("#clear-order-date-filters").addEventListener("click", () => {
     clearOrderDateFilters();
-    renderAllOrders();
+    renderOrdersFromFirstPage();
   });
+  $("#orders-page-first").addEventListener("click", () => setOrdersPage(1));
+  $("#orders-page-previous").addEventListener("click", () => setOrdersPage(ordersPage - 1));
+  $("#orders-page-next").addEventListener("click", () => setOrdersPage(ordersPage + 1));
+  $("#orders-page-last").addEventListener("click", () =>
+    setOrdersPage(Math.ceil(filteredOrdersCount / ORDER_PAGE_SIZE))
+  );
   $("#remove-duplicate-orders").addEventListener("click", removeDuplicateOrders);
   $("#catalog-search").addEventListener("input", scheduleCatalogSearchRender);
   $("#catalog-page-first").addEventListener("click", () => {
@@ -11918,7 +12133,7 @@
     if (event.target.id === "catalog-preview") closeCatalogPreview();
   });
   $$("[data-catalog-filter]").forEach((filter) => {
-    filter.addEventListener("input", renderProductCatalogTable);
+    filter.addEventListener("input", scheduleCatalogTableRender);
     filter.addEventListener("change", renderProductCatalogTable);
   });
   window.addEventListener("resize", () => {
@@ -12076,8 +12291,6 @@
       month: "short",
       year: "numeric"
     }).format(new Date());
-    renderProductCatalogOptions();
-    renderDataYearSelector();
     if (!cloudDeployment) {
       scheduledReportFrequency = localStorage.getItem("shaafici-order-desk-scheduled-report-frequency") || "off";
     }
@@ -12086,23 +12299,30 @@
     $("#order-date").value = dateTimeLocalValue();
     $("#return-delivered-date").value = dateTimeLocalValue();
     $("#return-date").value = dateTimeLocalValue();
-    renderReturnedTiles();
     if (!itemsBody.children.length) createItemRow();
     updateConverterVisibility();
     updateConverter();
     if (needsMoneyDataCleanup && !cloudDeployment) persistOrders();
-    renderOverview();
+    if (isDriver) renderDataYearSelector();
+    else {
+      syncCatalogTakenWithItemHistory();
+      renderOverview();
+    }
     if (!isDriver && !offlineReadOnly) runScheduledReports();
-    refreshPreview();
     const activeView = $(".view.active")?.id.replace(/-view$/, "") || "overview";
+    let activeViewWasRedirected = false;
     if (cloudDeployment && !hasWorkspacePermission(requiredWorkspacePermissionForView(activeView))
       && requiredWorkspacePermissionForView(activeView)) {
       setView(firstAccessibleWorkspaceView(), { recordHistory: false, confirmUnsaved: false });
+      activeViewWasRedirected = true;
     } else if (isDriver && hasWorkspacePermission("drivers.assigned.view")) {
       setView("drivers", { recordHistory: false, confirmUnsaved: false });
+      activeViewWasRedirected = true;
     } else if (isDriver) {
       setView(firstAccessibleWorkspaceView(), { recordHistory: false, confirmUnsaved: false });
+      activeViewWasRedirected = true;
     }
+    if (!activeViewWasRedirected) renderActiveWorkspaceView();
   }
 
   function isOfflineReadOnlyButtonAllowed(button) {

@@ -393,6 +393,7 @@
   let adminDriverBulkDeliveryInProgress = false;
   let catalogAdjustments = [];
   let catalogUploadBatches = [];
+  let previousCatalogVersion = null;
   let selectedCatalogUploadBatchId = "";
   let catalogEditHistory = [];
   let catalogApprovals = [];
@@ -2415,6 +2416,10 @@
   function applySyncedSourceData(data) {
     validateSyncedSourceData(data);
     productCatalog = data.products;
+    previousCatalogVersion = data.previousCatalogVersion
+      && Array.isArray(data.previousCatalogVersion.products)
+      ? data.previousCatalogVersion
+      : null;
     if (Array.isArray(data.uploads)) catalogUploadBatches = data.uploads;
     if (["off", "daily", "weekly"].includes(data.scheduledReportFrequency)) {
       scheduledReportFrequency = data.scheduledReportFrequency;
@@ -2439,6 +2444,7 @@
       };
     });
     renderProductCatalogOptions();
+    renderPreviousCatalogRestoreButton();
     updateCatalogUploadCount();
     updateConverter();
     if ($("#print-preview-view").classList.contains("active")) refreshPreview();
@@ -2446,6 +2452,7 @@
 
   function clearCatalogForLocation() {
     productCatalog = [];
+    previousCatalogVersion = null;
     catalogUploadResultNames = null;
     catalogAdjustments = [];
     catalogUploadBatches = [];
@@ -2468,6 +2475,7 @@
     indexProductCatalog();
     updateCatalogUploadCount();
     renderProductCatalogOptions();
+    renderPreviousCatalogRestoreButton();
     renderCatalogFilterOptions();
     renderProductCatalogTable();
     updateConverter();
@@ -2486,6 +2494,7 @@
         unit: String(item.unit || ""),
         statuses: Array.isArray(item.statuses) ? item.statuses.map(String) : []
       })),
+      previousCatalogVersion,
       converters,
       gypsumConverters,
       adjustments: catalogAdjustments,
@@ -2951,6 +2960,14 @@
         products = await readCatalogWorkbook(file);
         catalogData = { ...currentCatalogData(), products };
       }
+      const currentData = currentCatalogData();
+      catalogData.previousCatalogVersion = currentData.products.length
+        ? {
+          savedAt: new Date().toISOString(),
+          replacedBy: file.name || "Uploaded workbook",
+          products: currentData.products
+        }
+        : currentData.previousCatalogVersion;
       applySyncedSourceData(catalogData);
       await saveCatalogToCloud(catalogData, false);
       renderOverview();
@@ -2960,6 +2977,50 @@
       console.error("Could not upload the Excel workbook.", error);
       setSyncStatus(`Excel upload failed — ${error.message}`, true);
       showToast("The Excel workbook could not be uploaded.");
+    }
+  }
+
+  function renderPreviousCatalogRestoreButton() {
+    const button = $("#restore-previous-catalog");
+    const hasPermission = !offlineReadOnly
+      && (!cloudDeployment || hasWorkspacePermission("catalog.import"));
+    button.hidden = !previousCatalogVersion || !hasPermission;
+    if (previousCatalogVersion) {
+      const savedAt = new Date(previousCatalogVersion.savedAt);
+      const dateLabel = Number.isNaN(savedAt.getTime()) ? "an earlier upload" : savedAt.toLocaleString();
+      button.title = `Saved ${dateLabel} before replacing with ${previousCatalogVersion.replacedBy || "a new workbook"}.`;
+    }
+  }
+
+  async function restorePreviousCatalog() {
+    if (!previousCatalogVersion?.products?.length
+      || offlineReadOnly
+      || cloudDeployment && !hasWorkspacePermission("catalog.import")) return;
+    const versionToRestore = previousCatalogVersion;
+    const savedAt = new Date(versionToRestore.savedAt);
+    const dateLabel = Number.isNaN(savedAt.getTime()) ? "the previous upload" : savedAt.toLocaleString();
+    if (!window.confirm(`Restore the previous catalog saved ${dateLabel}? The current catalog will be saved as the new previous version.`)) return;
+    const currentData = currentCatalogData();
+    const restoredData = {
+      ...currentData,
+      products: versionToRestore.products,
+      previousCatalogVersion: {
+        savedAt: new Date().toISOString(),
+        replacedBy: "Catalog restore",
+        products: currentData.products
+      }
+    };
+    try {
+      applySyncedSourceData(restoredData);
+      await saveCatalogToCloud(restoredData, false);
+      renderOverview();
+      setSyncStatus("Previous catalog restored.");
+      showToast("Previous product catalog restored.");
+    } catch (error) {
+      applySyncedSourceData(currentData);
+      console.error("Could not restore the previous catalog.", error);
+      setSyncStatus(`Catalog restore failed — ${error.message}`, true);
+      showToast("The previous catalog could not be restored.");
     }
   }
 
@@ -11506,6 +11567,33 @@
   function closeMobileNavigation() {
     setMobileNavigationOpen(false);
   }
+  function initializeAndroidBackButton() {
+    const capacitor = window.Capacitor;
+    if (!capacitor?.isNativePlatform?.()) return;
+    const appPlugin = capacitor.Plugins?.App
+      || (typeof capacitor.registerPlugin === "function" ? capacitor.registerPlugin("App") : null);
+    if (!appPlugin || typeof appPlugin.addListener !== "function" || typeof appPlugin.exitApp !== "function") {
+      console.error("The Android back-button handler is unavailable. Reinstall the latest app and try again.");
+      return;
+    }
+    void appPlugin.addListener("backButton", () => {
+      if ($("#app-shell").classList.contains("mobile-nav-open")) {
+        closeMobileNavigation();
+        return;
+      }
+      const currentView = $(".view.active")?.id.replace(/-view$/, "");
+      if (viewHistory.length || (currentView && currentView !== "overview")) {
+        navigateBack();
+        return;
+      }
+      void appPlugin.exitApp().catch((error) => {
+        console.error("Could not close the app from the Android back button.", error);
+      });
+    }).catch((error) => {
+      console.error("Could not register the Android back-button handler.", error);
+    });
+  }
+  initializeAndroidBackButton();
   let mobileNavigationTouchStart = null;
   document.addEventListener("touchstart", (event) => {
     if (!window.matchMedia("(max-width: 620px)").matches || event.touches.length !== 1) {
@@ -12028,6 +12116,7 @@
   $("#print-order-now").addEventListener("click", printOrderNow);
   $("#download-pdf").addEventListener("click", () => downloadOrderPdf());
   $("#upload-workbook").addEventListener("click", () => $("#workbook-file").click());
+  $("#restore-previous-catalog").addEventListener("click", restorePreviousCatalog);
   $("#workbook-file").addEventListener("change", (event) => {
     const file = event.target.files[0];
     event.target.value = "";
@@ -12250,6 +12339,7 @@
     $("#messages-view").hidden = !canViewMessages || !hasWorkspacePermission("messages.view");
     $("#add-catalog-product").hidden = cloudDeployment && !hasWorkspacePermission("catalog.products.manage");
     $("#upload-workbook").hidden = cloudDeployment && !hasWorkspacePermission("catalog.import");
+    renderPreviousCatalogRestoreButton();
     $("#export-catalog").hidden = cloudDeployment && !hasWorkspacePermission("workspace.export");
     $("#export-returned-tiles").hidden = cloudDeployment && !hasWorkspacePermission("workspace.export");
     $("#export-report").hidden = cloudDeployment && !hasWorkspacePermission("workspace.export");

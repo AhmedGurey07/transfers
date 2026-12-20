@@ -3554,22 +3554,42 @@
         || typeof entry.returnedFrom !== "string" || typeof entry.product !== "string")) {
         throw new Error("The shared returned-tile history contains an invalid record.");
       }
-      const branchUpdates = returnResult.data.flatMap((row, index) => {
+      const branchUpdates = [];
+      const duplicateBranchUpdateIds = new Set();
+      const branchUpdatesById = new Map();
+      returnResult.data.forEach((row, index) => {
         const branch = row.data.branch ? normalizeReturnedTileBranch(row.data.branch) : row.data.branch;
         const driver = row.data.driver ? normalizeReturnedTileDriver(row.data.driver) : row.data.driver;
-        if (branch === row.data.branch && driver === row.data.driver) return [];
+        if (branch === row.data.branch && driver === row.data.driver) return;
         returnedTiles[index] = { ...returnedTiles[index], branch, driver };
-        return [{
+        const update = {
           id: row.id,
           location_id: row.location_id,
           data: returnedTiles[index],
           updated_at: new Date().toISOString()
-        }];
+        };
+        if (duplicateBranchUpdateIds.has(row.id)) return;
+        if (branchUpdatesById.has(row.id)) {
+          branchUpdatesById.delete(row.id);
+          duplicateBranchUpdateIds.add(row.id);
+          return;
+        }
+        branchUpdatesById.set(row.id, update);
       });
+      branchUpdates.push(...branchUpdatesById.values());
+      if (duplicateBranchUpdateIds.size) {
+        console.warn("Skipped returned-tile normalization for duplicate record IDs.", [...duplicateBranchUpdateIds]);
+        showToast("Some returned-tile records have duplicate IDs and were not normalized.");
+      }
       if (hasWorkspacePermission("returns.manage")) {
         for (let offset = 0; offset < branchUpdates.length; offset += 500) {
           const { error } = await supabaseClient.from("returned_tile_records")
             .upsert(branchUpdates.slice(offset, offset + 500), { onConflict: "id" });
+          if (error && /ON CONFLICT DO UPDATE command cannot affect row a second time/i.test(error.message || "")) {
+            console.warn("Returned-tile normalization was skipped because the update contains duplicate IDs.", error);
+            showToast("Online data loaded, but returned-tile names could not be normalized because of duplicate IDs.");
+            break;
+          }
           if (error) throw new Error(`Could not normalize existing returned-tile branch names: ${error.message}`);
         }
       }
@@ -3618,19 +3638,37 @@
         showToast("Local orders were kept on this device and not imported. Apply the latest order-number and startup-performance migrations in Supabase, then sign in again.");
       }
       if (missingOrders.length) {
-        const numberedOrders = await assignOrderNumbers(missingOrders);
-        const { error } = await supabaseClient.from("orders").upsert(
-          numberedOrders.map((order) => ({
-            id: order.id,
-            location_id: order.locationId || null,
-            data: order
-          })),
-          { onConflict: "id" }
-        );
-        if (error) throw error;
-        orderData.push(...numberedOrders.filter((order) => order.locationId === activeLocationId));
-        unassignedOrders.push(...numberedOrders.filter((order) => !order.locationId));
-        showToast(`${numberedOrders.length} existing ${numberedOrders.length === 1 ? "order was" : "orders were"} imported online.${skippedDuplicateLocalOrders ? ` Skipped ${skippedDuplicateLocalOrders} local duplicate${skippedDuplicateLocalOrders === 1 ? "" : "s"}.` : ""}`);
+        const importCountsById = new Map();
+        missingOrders.forEach((order) => {
+          importCountsById.set(order.id, (importCountsById.get(order.id) || 0) + 1);
+        });
+        const duplicateOrderIds = new Set([...importCountsById]
+          .filter(([, count]) => count > 1)
+          .map(([id]) => id));
+        const uniqueMissingOrders = missingOrders.filter((order) => !duplicateOrderIds.has(order.id));
+        if (duplicateOrderIds.size) {
+          console.warn("Kept local orders with duplicate IDs on this device.", [...duplicateOrderIds]);
+          showToast(`${duplicateOrderIds.size} local order${duplicateOrderIds.size === 1 ? " was" : "s were"} kept on this device because IDs were duplicated.`);
+        }
+        const numberedOrders = await assignOrderNumbers(uniqueMissingOrders);
+        if (!numberedOrders.length) {
+          if (skippedDuplicateLocalOrders) {
+            showToast(`Skipped ${skippedDuplicateLocalOrders} local duplicate ${skippedDuplicateLocalOrders === 1 ? "order" : "orders"}; matching transfer IDs already exist online.`);
+          }
+        } else {
+          const { error } = await supabaseClient.from("orders").upsert(
+            numberedOrders.map((order) => ({
+              id: order.id,
+              location_id: order.locationId || null,
+              data: order
+            })),
+            { onConflict: "id" }
+          );
+          if (error) throw error;
+          orderData.push(...numberedOrders.filter((order) => order.locationId === activeLocationId));
+          unassignedOrders.push(...numberedOrders.filter((order) => !order.locationId));
+          showToast(`${numberedOrders.length} existing ${numberedOrders.length === 1 ? "order was" : "orders were"} imported online.${skippedDuplicateLocalOrders ? ` Skipped ${skippedDuplicateLocalOrders} local duplicate${skippedDuplicateLocalOrders === 1 ? "" : "s"}.` : ""}`);
+        }
       } else if (skippedDuplicateLocalOrders) {
         showToast(`Skipped ${skippedDuplicateLocalOrders} local duplicate ${skippedDuplicateLocalOrders === 1 ? "order" : "orders"}; matching transfer IDs already exist online.`);
       }

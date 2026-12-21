@@ -81,11 +81,11 @@ If profile-photo uploads report **Bucket not found**, open **SQL Editor** for th
 ## 3. Configure and publish the website
 
 1. Edit `supabase-config.js` and set `url` and `anonKey` to the values from the Supabase project.
-2. Upload/commit the changed website files to the root of the `transfers` GitHub repository. GitHub Pages will deploy the update automatically.
+2. Commit and push changed website files to the `main` branch of the `transfers` GitHub repository. GitHub Pages deploys the online app automatically.
 3. Open `https://ahmedgurey07.github.io/transfers/` and sign in with an invited account.
 4. To use the shared online workspace locally, open `http://127.0.0.1:8765/` or open `index.html` directly as a `file://` page, then sign in. With Supabase configured, both use the shared online orders and drivers.
 
-After a website change, run `npm run update:web` from `android-app`. Publish the changed website files, root `app-update.json`, root `web-update.json`, and the generated `web-updates/vN/` folder together. The Android app checks for this version before sign-in; tapping **Update website** downloads and verifies the website files, then reloads the app without an APK installation.
+After `.github/workflows/publish-web-update.yml` is committed to `main`, the `Publish website update bundle` GitHub Actions workflow automatically runs `npm run update:web` after website files are pushed, then publishes the version metadata and bundle to GitHub Pages. Open [SHAAFICI Inventory](https://ahmedgurey07.github.io/transfers/) for the live app. Android users are prompted to tap **Update website** before signing in; the app downloads and verifies the latest website files without requiring an APK installation.
 
 For changes to native Android code or plugins, run `npm run update:apk` from `android-app` and publish the generated `downloads/shaafici-order-desk-v*.apk` with the website files and manifests. Users must approve APK installation in Android. The first release containing the website-update feature must be installed manually by users on older APK versions.
 

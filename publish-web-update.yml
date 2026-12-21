@@ -1,0 +1,53 @@
+name: Publish website update bundle
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - main
+    paths:
+      - app.js
+      - index.html
+      - manifest.webmanifest
+      - products.js
+      - service-worker.js
+      - styles.css
+      - supabase-config.js
+      - "*.ico"
+      - "*.jpg"
+      - "*.png"
+      - "*.webp"
+      - vendor/**
+
+permissions:
+  contents: write
+
+concurrency:
+  group: publish-web-update-main
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    if: ${{ github.event_name != 'push' || !contains(github.event.head_commit.message, '[auto-web-update]') }}
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Generate the website update bundle
+        run: npm --prefix android-app run update:web
+
+      - name: Commit update metadata and bundle
+        shell: bash
+        run: |
+          version="$(node -p 'require("./app-update.json").webVersion')"
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -- index.html service-worker.js app-update.json web-update.json web-updates/
+          git commit -m "chore: publish website update v${version} [auto-web-update]"
+          git push origin HEAD:main

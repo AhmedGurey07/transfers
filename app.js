@@ -6852,6 +6852,7 @@
     const dateTime = dateTimeInputValue(value);
     if (!dateTime) return text;
     const date = new Date(dateTime);
+    if (Number.isNaN(date.getTime())) return text;
     const options = /[T ]\d{2}:\d{2}/.test(text)
       ? { dateStyle: "medium", timeStyle: "short" }
       : { day: "2-digit", month: "short", year: "numeric" };
@@ -6864,6 +6865,7 @@
     const dateTime = dateTimeInputValue(value);
     if (!dateTime) return text;
     const date = new Date(dateTime);
+    if (Number.isNaN(date.getTime())) return text;
     const hasTime = /[T ]\d{2}:\d{2}/.test(text);
     const hasNonMidnightTime = date.getHours() !== 0 || date.getMinutes() !== 0;
     if (!hasTime || !hasNonMidnightTime) {

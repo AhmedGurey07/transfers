@@ -1,9 +1,9 @@
 {
-  "versionCode": 10,
-  "versionName": "1.9",
-  "apkUrl": "https://ahmedgurey07.github.io/transfers/downloads/shaafici-order-desk-v10.apk",
-  "sha256": "afddd265c715ffbdaac202e5335aaf585d53a61e78084c33fb2082c16db188f0",
-  "webVersion": 95,
+  "versionCode": 11,
+  "versionName": "1.10",
+  "apkUrl": "https://ahmedgurey07.github.io/transfers/downloads/shaafici-order-desk-v11.apk",
+  "sha256": "737e6d723ba23e221c04ae694be19ddc048822eddbc3cca829184c94ab8732fa",
+  "webVersion": 96,
   "webManifestUrl": "https://ahmedgurey07.github.io/transfers/web-update.json",
-  "webManifestSha256": "e108d694d8699e2f083782046a558f104f94a92213517efa4d9a46f014e4ae97"
+  "webManifestSha256": "c3ecf8d230749f17429a024e75da916da6b2c611250f784c1ad32466cb1cd407"
 }

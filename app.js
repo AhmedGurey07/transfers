@@ -8990,7 +8990,7 @@
       <td>${escapeAttribute(order.driver || "—")}</td>
       <td>${formatOrderDate(order.date, order.createdAt)}</td>
       <td class="driver-note-content">${escapeAttribute(String(order.deliveryNote || "").trim())}</td>
-      <td class="row-actions"><button class="order-action-button" type="button" data-action="receive-driver-note" aria-label="Mark driver note for ${escapeAttribute(order.id)} as received">Received</button><button class="icon-button" type="button" aria-label="Open order ${escapeAttribute(order.id)}" title="Open order">↗</button></td>`;
+      <td class="row-actions"><button class="order-action-button" type="button" data-action="receive-driver-note" aria-label="Mark driver note for ${escapeAttribute(order.id)} as received"${order.driverNoteReceivedAt ? " disabled" : ""}>Received</button><button class="order-action-button" type="button" data-action="take-driver-note" aria-label="Mark driver note for ${escapeAttribute(order.id)} as taken"${order.takenAt ? " disabled" : ""}>Taken</button><button class="icon-button" type="button" aria-label="Open order ${escapeAttribute(order.id)}" title="Open order">↗</button></td>`;
     row.addEventListener("click", (event) => {
       if (event.target.closest("button, a, input, select, textarea")) return;
       editOrder(order.id);
@@ -9003,6 +9003,7 @@
     });
     $(".icon-button", row).addEventListener("click", () => editOrder(order.id));
     $('[data-action="receive-driver-note"]', row).addEventListener("click", () => receiveDriverNote(order.id));
+    $('[data-action="take-driver-note"]', row).addEventListener("click", () => takeDriverNote(order.id));
     return row;
   }
 
@@ -9020,6 +9021,22 @@
     }
     renderAllOrders();
     showToast(`Driver note for ${id} marked received.`);
+  }
+
+  async function takeDriverNote(id) {
+    const index = orders.findIndex((order) => order.id === id && !order.deletedAt);
+    if (index < 0 || orders[index].takenAt) return;
+    const previousOrders = orders;
+    const updatedOrder = { ...orders[index], takenAt: Date.now() };
+    orders = [...orders];
+    orders[index] = updatedOrder;
+    if (!await persistOrders(updatedOrder)) {
+      orders = previousOrders;
+      renderAllOrders();
+      return;
+    }
+    renderAllOrders();
+    showToast(`Driver note for ${id} has been taken.`);
   }
 
   function orderSortValue(order, key) {
@@ -9607,10 +9624,8 @@
     filteredOrdersCount = filtered.length;
     const driverNotesDate = $("#driver-notes-date-filter").value;
     const driverNotesQuery = $("#driver-notes-search").value.trim().toLocaleLowerCase();
-    const driverNotesSearchActive = Boolean(driverNotesQuery || driverNotesDate || query || from || to);
     const driverNoteOrders = canReviewDeliveryDetails && driverNotesPanelOpen
       ? filtered.filter((order) => String(order.deliveryNote || "").trim()
-        && (!order.driverNoteReceivedAt || driverNotesSearchActive)
         && (!driverNotesDate || orderDateKey(order) === driverNotesDate)
         && (!driverNotesQuery || [
           order.id, order.customer, order.driver, orderDateKey(order),

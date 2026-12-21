@@ -5266,6 +5266,8 @@
           driverNoteReceivedAt: Number(order.driverNoteReceivedAt) || 0,
           deliveredAt: Number(order.deliveredAt) || 0,
           takenAt: Number(order.takenAt) || 0,
+          takenBy: typeof order.takenBy === "string" ? order.takenBy.trim() : "",
+          takenDate: typeof order.takenDate === "string" ? order.takenDate.trim() : "",
           deletedAt: Number(order.deletedAt) || 0,
           catalogTakenApplied: Boolean(order.catalogTakenApplied),
           history,
@@ -8870,6 +8872,8 @@
       deliveryNote: previousOrder?.deliveryNote || "",
       deliveredAt: previousOrder?.deliveredAt || 0,
       takenAt: previousOrder?.takenAt || 0,
+      takenBy: previousOrder?.takenBy || "",
+      takenDate: previousOrder?.takenDate || "",
       items: getItems(),
       createdAt: editingId ? previousOrder?.createdAt || Date.now() : Date.now()
     };
@@ -8992,6 +8996,8 @@
       <td>${escapeAttribute(order.driver || "—")}</td>
       <td>${formatOrderDate(order.date, order.createdAt)}</td>
       <td class="driver-note-content">${escapeAttribute(String(order.deliveryNote || "").trim())}</td>
+      <td>${escapeAttribute(order.takenBy || "—")}</td>
+      <td>${order.takenDate ? escapeAttribute(formatDate(order.takenDate)) : "—"}</td>
       <td class="row-actions"><button class="order-action-button" type="button" data-action="take-driver-note" aria-label="Mark driver note for ${escapeAttribute(order.id)} as taken"${order.takenAt ? " hidden" : ""}>Taken</button><button class="icon-button" type="button" aria-label="Open order ${escapeAttribute(order.id)}" title="Open order">↗</button></td>`;
     row.addEventListener("click", (event) => {
       if (event.target.closest("button, a, input, select, textarea")) return;
@@ -9004,24 +9010,50 @@
       }
     });
     $(".icon-button", row).addEventListener("click", () => editOrder(order.id));
-    $('[data-action="take-driver-note"]', row).addEventListener("click", () => takeDriverNote(order.id));
+    $('[data-action="take-driver-note"]', row).addEventListener("click", () => openTakenDriverForm(order.id));
     return row;
   }
 
-  async function takeDriverNote(id) {
+  function openTakenDriverForm(id) {
+    const order = orders.find((entry) => entry.id === id && !entry.deletedAt);
+    if (!order || order.takenAt) return;
+    $("#taken-driver-form-title").textContent = `Record taken details for ${id}`;
+    $("#taken-driver-name").value = "";
+    $("#taken-driver-date").value = dateTimeLocalValue().slice(0, 10);
+    $("#taken-driver-form-status").hidden = true;
+    $("#taken-driver-form-status").textContent = "";
+    $("#taken-driver-form-backdrop").hidden = false;
+    $("#taken-driver-form-backdrop").dataset.orderId = id;
+    $("#taken-driver-name").focus();
+  }
+
+  function closeTakenDriverForm() {
+    $("#taken-driver-form-backdrop").hidden = true;
+    delete $("#taken-driver-form-backdrop").dataset.orderId;
+    $("#taken-driver-form").reset();
+  }
+
+  async function takeDriverNote(id, takenBy, takenDate) {
     const index = orders.findIndex((order) => order.id === id && !order.deletedAt);
     if (index < 0 || orders[index].takenAt) return;
     const previousOrders = orders;
-    const updatedOrder = { ...orders[index], takenAt: Date.now() };
+    const updatedOrder = {
+      ...orders[index],
+      takenAt: Date.now(),
+      takenBy,
+      takenDate
+    };
     orders = [...orders];
     orders[index] = updatedOrder;
     if (!await persistOrders(updatedOrder)) {
       orders = previousOrders;
       renderAllOrders();
-      return;
+      return false;
     }
     renderAllOrders();
+    closeTakenDriverForm();
     showToast(`Driver note for ${id} has been taken.`);
+    return true;
   }
 
   function orderSortValue(order, key) {
@@ -12213,6 +12245,44 @@
   $("#clear-driver-notes-date-filter").addEventListener("click", () => {
     $("#driver-notes-date-filter").value = "";
     renderOrdersFromFirstPage();
+  });
+  $("#taken-driver-form").addEventListener("submit", async (event) => {
+    event.preventDefault();
+    const id = $("#taken-driver-form-backdrop").dataset.orderId;
+    const takenBy = $("#taken-driver-name").value.trim();
+    const takenDate = $("#taken-driver-date").value;
+    const status = $("#taken-driver-form-status");
+    if (!id || !takenBy || !takenDate) {
+      status.textContent = "Enter the taken driver name and date.";
+      status.hidden = false;
+      return;
+    }
+    const saveButton = $("#taken-driver-form-save");
+    saveButton.disabled = true;
+    status.hidden = true;
+    try {
+      const saved = await takeDriverNote(id, takenBy, takenDate);
+      if (!saved) {
+        status.textContent = "Could not save taken details. Try again.";
+        status.hidden = false;
+      }
+    } catch (error) {
+      console.error("Could not save taken driver details.", error);
+      status.textContent = error.message || "Could not save taken details.";
+      status.hidden = false;
+    } finally {
+      saveButton.disabled = false;
+    }
+  });
+  $("#taken-driver-form-close").addEventListener("click", closeTakenDriverForm);
+  $("#taken-driver-form-cancel").addEventListener("click", closeTakenDriverForm);
+  $("#taken-driver-form-backdrop").addEventListener("click", (event) => {
+    if (event.target === event.currentTarget) closeTakenDriverForm();
+  });
+  document.addEventListener("keydown", (event) => {
+    if (event.key === "Escape" && !$("#taken-driver-form-backdrop").hidden) {
+      closeTakenDriverForm();
+    }
   });
   ["order-date-from-filter", "order-date-to-filter"].forEach((id) => {
     const input = $(`#${id}`);

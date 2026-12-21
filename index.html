@@ -7,10 +7,10 @@
   <link rel="manifest" href="manifest.webmanifest?v=202611232334">
   <link rel="icon" type="image/png" sizes="512x512" href="shaafici-app-icon.png?v=202611232259">
   <title>SHAAFICI — Inventory</title>
-  <link rel="stylesheet" href="styles.css?v=web-97">
+  <link rel="stylesheet" href="styles.css?v=web-98">
   <script src="supabase-config.js"></script>
   <script src="products.js" defer></script>
-  <script src="app.js?v=web-97" defer></script>
+  <script src="app.js?v=web-98" defer></script>
 </head>
 <body>
   <section class="auth-gate" id="app-update-gate" aria-labelledby="app-update-title" hidden>
@@ -204,7 +204,7 @@
         </section>
         <section class="panel driver-notes-panel" id="driver-notes-panel" hidden>
           <div class="panel-heading"><div><h2>Orders with driver notes</h2><p>Driver delivery notes are listed separately from the full order list.</p></div><div class="driver-notes-controls"><label class="search-box"><span aria-hidden="true">⌕</span><input id="driver-notes-search" type="search" placeholder="Search order, customer, driver, or note" aria-label="Search driver notes"></label><label class="date-filter-field order-date-filter-field"><span>DATE</span><input id="driver-notes-date-filter" type="date" aria-label="Filter driver notes by date"></label><button class="button button-secondary" id="clear-driver-notes-date-filter" type="button">Clear date</button><span class="item-count"><span id="driver-note-order-count">0</span> orders</span></div></div>
-          <div class="table-card"><div class="table-scroll"><table><thead><tr><th>ORDER</th><th>CUSTOMER</th><th>DRIVER</th><th>DATE</th><th>DRIVER NOTE</th><th><span class="sr-only">Actions</span></th></tr></thead><tbody id="driver-notes-orders"></tbody></table></div><div class="empty-state" id="driver-notes-empty"><span class="empty-icon">✎</span><strong>No orders with driver notes</strong><span>Orders with notes from drivers will appear here.</span></div></div>
+          <div class="table-card"><div class="table-scroll"><table><thead><tr><th>ORDER</th><th>CUSTOMER</th><th>DRIVER</th><th>DATE</th><th>DRIVER NOTE</th><th>TAKEN DRIVER</th><th>TAKEN DATE</th><th><span class="sr-only">Actions</span></th></tr></thead><tbody id="driver-notes-orders"></tbody></table></div><div class="empty-state" id="driver-notes-empty"><span class="empty-icon">✎</span><strong>No orders with driver notes</strong><span>Orders with notes from drivers will appear here.</span></div></div>
         </section>
         <div class="table-card"><div class="table-scroll"><table><thead><tr><th data-order-sort="id">ORDER</th><th data-order-sort="customer">CUSTOMER</th><th data-order-sort="transferId">TRANSFER ID</th><th data-order-sort="date">DATE</th><th data-order-sort="status">STATUS</th><th><span class="sr-only">Actions</span></th></tr></thead><tbody id="all-orders"></tbody></table></div><nav class="table-pagination" id="orders-pagination" aria-label="All orders pages" hidden><button class="table-pagination-arrow" type="button" id="orders-page-first" aria-label="First page" title="First page">|‹</button><button class="table-pagination-arrow" type="button" id="orders-page-previous" aria-label="Previous page" title="Previous page">‹</button><span class="table-pagination-status" id="orders-page-status" aria-live="polite"></span><button class="table-pagination-arrow" type="button" id="orders-page-next" aria-label="Next page" title="Next page">›</button><button class="table-pagination-arrow" type="button" id="orders-page-last" aria-label="Last page" title="Last page">›|</button></nav><div class="empty-state" id="orders-empty"><span class="empty-icon">⌕</span><strong>No matching orders</strong><span>Try changing your search or create a new order.</span></div></div>
         <section class="panel approval-panel" id="approvals-panel">
@@ -777,6 +777,24 @@
     </main>
   </div>
   <div class="toast" id="toast" role="status" aria-live="polite"></div>
+  <div class="taken-driver-backdrop" id="taken-driver-form-backdrop" hidden>
+    <section class="taken-driver-dialog" role="dialog" aria-modal="true" aria-labelledby="taken-driver-form-title">
+      <button class="catalog-preview-close" type="button" id="taken-driver-form-close" aria-label="Close taken form">×</button>
+      <p class="eyebrow">DRIVER NOTE TAKEN</p>
+      <h2 id="taken-driver-form-title">Record taken details</h2>
+      <form id="taken-driver-form">
+        <div class="taken-driver-form-fields">
+          <label class="field"><span>TAKEN DRIVER NAME</span><input id="taken-driver-name" type="text" maxlength="80" autocomplete="name" required></label>
+          <label class="field"><span>TAKEN DATE</span><input id="taken-driver-date" type="date" required></label>
+        </div>
+        <p class="taken-driver-form-status" id="taken-driver-form-status" role="status" aria-live="polite" hidden></p>
+        <div class="taken-driver-form-actions">
+          <button class="button button-secondary" type="button" id="taken-driver-form-cancel">Cancel</button>
+          <button class="button button-primary" type="submit" id="taken-driver-form-save">Save taken details</button>
+        </div>
+      </form>
+    </section>
+  </div>
   <div class="catalog-preview-backdrop" id="catalog-preview" hidden>
     <section class="catalog-preview-dialog" role="dialog" aria-modal="true" aria-labelledby="catalog-preview-title">
       <button class="catalog-preview-close" type="button" id="catalog-preview-close" aria-label="Close preview">×</button>

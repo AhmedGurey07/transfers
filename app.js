@@ -11610,28 +11610,33 @@
   function initializeAndroidBackButton() {
     const capacitor = window.Capacitor;
     if (!capacitor?.isNativePlatform?.()) return;
-    const appPlugin = capacitor.Plugins?.App
-      || (typeof capacitor.registerPlugin === "function" ? capacitor.registerPlugin("App") : null);
+    const appPlugin = typeof capacitor.registerPlugin === "function"
+      ? capacitor.registerPlugin("App")
+      : capacitor.Plugins?.App;
     if (!appPlugin || typeof appPlugin.addListener !== "function" || typeof appPlugin.exitApp !== "function") {
       console.error("The Android back-button handler is unavailable. Reinstall the latest app and try again.");
       return;
     }
-    void appPlugin.addListener("backButton", () => {
-      if ($("#app-shell").classList.contains("mobile-nav-open")) {
-        closeMobileNavigation();
-        return;
-      }
-      const currentView = $(".view.active")?.id.replace(/-view$/, "");
-      if (viewHistory.length || (currentView && currentView !== "overview")) {
-        navigateBack();
-        return;
-      }
-      void appPlugin.exitApp().catch((error) => {
-        console.error("Could not close the app from the Android back button.", error);
+    void Promise.resolve()
+      .then(() => appPlugin.addListener("backButton", () => {
+        if ($("#app-shell").classList.contains("mobile-nav-open")) {
+          closeMobileNavigation();
+          return;
+        }
+        const currentView = $(".view.active")?.id.replace(/-view$/, "");
+        if (viewHistory.length || (currentView && currentView !== "overview")) {
+          navigateBack();
+          return;
+        }
+        void Promise.resolve()
+          .then(() => appPlugin.exitApp())
+          .catch((error) => {
+            console.error("Could not close the app from the Android back button.", error);
+          });
+      }))
+      .catch((error) => {
+        console.error("Could not register the Android back-button handler.", error);
       });
-    }).catch((error) => {
-      console.error("Could not register the Android back-button handler.", error);
-    });
   }
   initializeAndroidBackButton();
   let mobileNavigationTouchStart = null;

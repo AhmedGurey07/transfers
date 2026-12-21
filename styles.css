@@ -2830,7 +2830,7 @@ form .auth-field input::placeholder {
   html[data-theme="dark"] .print-sheet .brand-location-label { color: #000; }
   html[data-theme="dark"] :is(.sidebar, .auth-card, .sidebar-account, .sidebar-note, .table-card,
     .stat-card, .shortcut-card, .catalog-filter-panel, .catalog-filter-menu,
-    .catalog-preview-dialog, .catalog-preview-grid div, .panel, .converter-result-row,
+    .catalog-preview-dialog, .taken-driver-dialog, .catalog-preview-grid div, .panel, .converter-result-row,
     .drivers-manager, .driver-suggestions, .driver-suggestion, .preview-card,
     .driver-order-panel, .driver-order-summary > div, .driver-delivery-summary > div, .driver-delivery-summary > button, .shaafici-driver-option,
     .driver-delivery-form, .driver-delivery-recipient, .driver-delivery-list-item,
@@ -2845,7 +2845,7 @@ form .auth-field input::placeholder {
     .driver-order-summary strong, .driver-delivery-summary strong, .driver-order-items-title, .driver-delivery-tracker-heading h3,
     .driver-delivery-recipient span,
     .driver-delivery-list-identity strong, .catalog-row-detail strong,
-    .catalog-preview-dialog h2, .catalog-preview-grid strong, .empty-state strong) {
+    .catalog-preview-dialog h2, .taken-driver-dialog h2, .catalog-preview-grid strong, .empty-state strong) {
     color: var(--ink);
   }
   html[data-theme="dark"] :is(.nav-link, .today-label, .sidebar-account-details small,
@@ -3092,8 +3092,10 @@ form .auth-field input::placeholder {
   html[data-theme="dark"] .tip-card { border-color: #51462e; background: #2c281e; }
   html[data-theme="dark"] .tip-card strong { color: #f1d49a; }
   html[data-theme="dark"] .tip-card p { color: #c7b98e; }
-  html[data-theme="dark"] .catalog-preview-backdrop { background: rgba(0, 0, 0, .7); }
-  html[data-theme="dark"] .catalog-preview-dialog { border-color: var(--line); background: var(--surface); }
+  html[data-theme="dark"] .catalog-preview-backdrop,
+  html[data-theme="dark"] .taken-driver-backdrop { background: rgba(0, 0, 0, .7); }
+  html[data-theme="dark"] .catalog-preview-dialog,
+  html[data-theme="dark"] .taken-driver-dialog { border-color: var(--line); background: var(--surface); }
   html[data-theme="dark"] .catalog-preview-grid div { background: var(--surface-raised); }
   html[data-theme="dark"] .table-pagination,
   html[data-theme="dark"] .catalog-page-controls { color: var(--ink-soft); }

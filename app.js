@@ -5376,7 +5376,7 @@
     }
   }
 
-  async function persistOrders(changedOrder) {
+  async function persistOrders(changedOrder, waitForCloud = true) {
     if (offlineReadOnly) {
       showToast("Offline access is read-only. Reconnect and reload before making changes.");
       return false;
@@ -5389,31 +5389,43 @@
       const savedOrders = changedOrder
         ? Array.isArray(changedOrder) ? changedOrder : [changedOrder]
         : orders;
-      const { error } = await supabaseClient.from("orders").upsert(
-        savedOrders.map((order) => {
-          const locationId = WORKSPACE_LOCATION_NAMES.has(order.locationId)
-            ? order.locationId
-            : activeLocationId;
-          return {
-            id: order.id,
-            location_id: locationId,
-            data: { ...order, locationId },
-            updated_at: new Date().toISOString()
-          };
-        }),
-        { onConflict: "id" }
-      );
-      if (error) {
-        console.error("Could not save orders online.", error);
-        showToast(formatLocationSaveError(error, "the order").message);
-        return false;
-      }
       try {
         localStorage.setItem(workspaceLocalStorageKey(STORAGE_KEY), JSON.stringify(orders));
       } catch (error) {
         console.warn("Could not keep a local order backup.", error);
       }
-      void saveOfflineSnapshot();
+      const saveToCloud = async () => {
+        const { error } = await supabaseClient.from("orders").upsert(
+          savedOrders.map((order) => {
+            const locationId = WORKSPACE_LOCATION_NAMES.has(order.locationId)
+              ? order.locationId
+              : activeLocationId;
+            return {
+              id: order.id,
+              location_id: locationId,
+              data: { ...order, locationId },
+              updated_at: new Date().toISOString()
+            };
+          }),
+          { onConflict: "id" }
+        );
+        if (error) throw error;
+        void saveOfflineSnapshot();
+      };
+      if (!waitForCloud) {
+        void saveToCloud().catch((error) => {
+          console.error("Could not save orders online.", error);
+          showToast(formatLocationSaveError(error, "the order").message);
+        });
+        return true;
+      }
+      try {
+        await saveToCloud();
+      } catch (error) {
+        console.error("Could not save orders online.", error);
+        showToast(formatLocationSaveError(error, "the order").message);
+        return false;
+      }
       return true;
     }
     try {
@@ -11418,40 +11430,14 @@
       orderYearFilterCache.delete(orders);
       invalidateCatalogTakenHistorySync();
     }
-    const orderSavePromise = persistOrders(order);
-    const [catalogSaveResult, orderSaveResult] = catalogSavePromise
-      ? await Promise.allSettled([catalogSavePromise, orderSavePromise])
-      : [null, await orderSavePromise];
-    if (catalogSaveResult?.status === "rejected") {
-      orders = previousOrders;
-      productCatalog = previousCatalog;
-      indexProductCatalog();
-      if (orderSaveResult?.status === "fulfilled" && orderSaveResult.value) {
-        try {
-          await persistOrders(previousOrder || { ...order, deletedAt: Date.now() });
-        } catch (error) {
-          console.error("Could not roll back the order after the catalog save failed.", error);
-        }
-      }
-      const error = catalogSaveResult.reason;
-      console.error("Could not save order quantities to the catalog.", error);
-      showToast(error?.message || "Could not update product quantities in the catalog.");
-      return;
+    if (catalogSavePromise) {
+      void catalogSavePromise.catch((error) => {
+        console.error("Could not save order quantities to the catalog.", error);
+        showToast(error?.message || "Could not update product quantities in the catalog.");
+      });
     }
-    const orderSaved = catalogSaveResult
-      ? orderSaveResult?.status === "fulfilled" && orderSaveResult.value
-      : orderSaveResult;
-    if (!orderSaved) {
+    if (!await persistOrders(order, false)) {
       orders = previousOrders;
-      if (catalogChanged) {
-        productCatalog = previousCatalog;
-        indexProductCatalog();
-        try {
-          await saveCatalogToCloud(currentCatalogData(), false, true);
-        } catch (error) {
-          console.error("Could not restore the catalog after the order save failed.", error);
-        }
-      }
       return;
     }
     if (catalogChanged) {

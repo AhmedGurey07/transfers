@@ -1732,6 +1732,10 @@
     }
     item.quantities = [...(item.quantities || [])];
     item.quantities[0] = formatCatalogNumber(nextQuantity);
+    if (direction > 0) {
+      item.taken = [...(item.taken || [])];
+      item.taken[0] = "0";
+    }
     recalculateCatalogProduct(item);
     const adjustment = {
       id: `${Date.now()}-${Math.random().toString(36).slice(2)}`,

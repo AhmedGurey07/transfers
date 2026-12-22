@@ -912,7 +912,7 @@
       const summaryValues = [
         "TOTAL",
         formatCatalogNumber(String(sumField("quantities"))),
-        formatCatalogNumber(String(sumField("qtyItems"))),
+        "",
         formatCatalogNumber(String(sumField("taken"))),
         formatCatalogNumber(String(sumField("rQuantities"))),
         formatCatalogNumber(String(sumField("uomNs"))),

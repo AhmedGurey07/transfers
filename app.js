@@ -7,6 +7,7 @@
   const OFFLINE_CACHE_DB = "shaafici-order-desk-offline-v2";
   const OFFLINE_CACHE_STORE = "workspace";
   const OFFLINE_CACHE_KEY = "shaafici-order-desk-offline-info-v2";
+  const OFFLINE_SYNC_PENDING_KEY = "shaafici-order-desk-offline-sync-pending-v1";
   let appUpdater = null;
   let appUpdateManifest = null;
   let webAppUpdateManifest = null;
@@ -367,6 +368,7 @@
   let ownerDriverOrderSummariesError = "";
   let ownerDriverOrderSummariesRequest = 0;
   let offlineReadOnly = false;
+  let offlineSyncPending = localStorage.getItem(OFFLINE_SYNC_PENDING_KEY) === "1";
   let preferredOfflineUserId = "";
   let currentPreparedBy = "Eng Ahmed Gurey";
   let workspaceUsers = [];
@@ -2313,6 +2315,35 @@
       console.warn("Could not read the offline workspace information.", error);
       return null;
     }
+
+    function markOfflineSyncPending() {
+      offlineSyncPending = true;
+      localStorage.setItem(OFFLINE_SYNC_PENDING_KEY, "1");
+    }
+
+    function clearOfflineSyncPending() {
+      offlineSyncPending = false;
+      localStorage.removeItem(OFFLINE_SYNC_PENDING_KEY);
+    }
+
+    async function flushOfflineSync() {
+      if (!offlineSyncPending || !navigator.onLine || !cloudUser || !supabaseClient) return;
+      setSyncStatus("Uploading saved offline changes…");
+      const catalogSave = saveCatalogToCloud(currentCatalogData(), false, true, true);
+      const orderSave = persistOrders(undefined, true, true);
+      const results = await Promise.allSettled([catalogSave, orderSave]);
+      if (results.every((result) => result.status === "fulfilled")) {
+        clearOfflineSyncPending();
+        setSyncStatus("Online · saved offline changes uploaded.");
+        showToast("Saved offline changes uploaded.");
+        return;
+      }
+      markOfflineSyncPending();
+      results.forEach((result) => {
+        if (result.status === "rejected") console.error("Could not upload saved offline changes.", result.reason);
+      });
+      setSyncStatus("Offline changes are still waiting to upload.", true);
+    }
   }
 
   function updateOfflineAccessButton() {
@@ -2562,10 +2593,16 @@
       );
   }
 
-  async function saveCatalogToCloud(data = currentCatalogData(), _syncWorkbook = false, skipOfflineSnapshot = false) {
+  async function saveCatalogToCloud(data = currentCatalogData(), _syncWorkbook = false,
+    skipOfflineSnapshot = false, forceCloud = false) {
     if (offlineReadOnly) throw new Error("Offline access is read-only. Reconnect and reload before making changes.");
     if (!supabaseClient || !cloudUser) {
       throw new Error("Sign in to save catalog changes to the database.");
+    }
+    if (!forceCloud && offlineSyncPending) {
+      markOfflineSyncPending();
+      void saveOfflineSnapshot();
+      return;
     }
     const { error } = await supabaseClient.from("workspace_catalog").upsert({
       catalog_key: "default",
@@ -3129,6 +3166,10 @@
     renderLoadedApp();
     $("#app-shell").classList.toggle("offline-read-only", readOnly);
     $("#offline-read-only-banner").hidden = true;
+    const bannerText = $("#offline-read-only-banner").querySelector("span");
+    bannerText.innerHTML = readOnly
+      ? "<strong>OFFLINE · READ ONLY</strong> Viewing the last saved workspace copy on this device."
+      : "<strong>OFFLINE · WORKING LOCALLY</strong> Changes are saved on this device and will upload when internet returns.";
     $("#storage-description").textContent = reconnecting
       ? `Refreshing the online workspace for ${snapshot.user.email || "workspace member"}.`
       : `Signed in as ${snapshot.user.email || "workspace member"}.`;
@@ -3143,7 +3184,11 @@
     button.disabled = true;
     try {
       const snapshot = await loadOfflineSnapshot();
-      applyOfflineSnapshot(snapshot);
+      applyOfflineSnapshot(snapshot, false, navigator.onLine);
+      if (!navigator.onLine) {
+        markOfflineSyncPending();
+        $("#offline-read-only-banner").hidden = false;
+      }
     } catch (error) {
       console.error("Could not open the offline workspace.", error);
       setAuthStatus(error.message || "Could not open the cached workspace.", true);
@@ -5376,7 +5421,7 @@
     }
   }
 
-  async function persistOrders(changedOrder, waitForCloud = true) {
+  async function persistOrders(changedOrder, waitForCloud = true, forceCloud = false) {
     if (offlineReadOnly) {
       showToast("Offline access is read-only. Reconnect and reload before making changes.");
       return false;
@@ -5393,6 +5438,11 @@
         localStorage.setItem(workspaceLocalStorageKey(STORAGE_KEY), JSON.stringify(orders));
       } catch (error) {
         console.warn("Could not keep a local order backup.", error);
+      }
+      if (!forceCloud && offlineSyncPending) {
+        markOfflineSyncPending();
+        void saveOfflineSnapshot();
+        return true;
       }
       const saveToCloud = async () => {
         const { error } = await supabaseClient.from("orders").upsert(
@@ -5414,6 +5464,8 @@
       };
       if (!waitForCloud) {
         void saveToCloud().catch((error) => {
+          markOfflineSyncPending();
+          void saveOfflineSnapshot();
           console.error("Could not save orders online.", error);
           showToast(formatLocationSaveError(error, "the order").message);
         });
@@ -11432,6 +11484,8 @@
     }
     if (catalogSavePromise) {
       void catalogSavePromise.catch((error) => {
+        markOfflineSyncPending();
+        void saveOfflineSnapshot();
         console.error("Could not save order quantities to the catalog.", error);
         showToast(error?.message || "Could not update product quantities in the catalog.");
       });
@@ -12639,20 +12693,24 @@
   }, true);
 
   window.addEventListener("offline", () => {
-    if (!cloudUser || cloudActivationPromise || offlineReadOnly) return;
+    if (!cloudUser || cloudActivationPromise) return;
+    markOfflineSyncPending();
+    offlineReadOnly = false;
     const cacheSave = saveOfflineSnapshot();
-    offlineReadOnly = true;
-    $("#app-shell").classList.add("offline-read-only");
+    $("#app-shell").classList.remove("offline-read-only");
     $("#offline-read-only-banner").hidden = false;
+    $("#offline-read-only-banner").querySelector("span").innerHTML =
+      "<strong>OFFLINE · WORKING LOCALLY</strong> Changes are saved on this device and will upload when internet returns.";
     $("#offline-reload").hidden = true;
-    $("#storage-description").textContent = `Offline read-only copy for ${cloudUser.email || "workspace member"}.`;
-    setSyncStatus("Offline · cached workspace is read-only. Reconnect and reload to edit.", true);
+    $("#storage-description").textContent = `Offline working copy for ${cloudUser.email || "workspace member"}.`;
+    setSyncStatus("Offline · changes are saved on this device and will upload when internet returns.", true);
     void cacheSave;
   });
   window.addEventListener("online", () => {
-    if (!offlineReadOnly) return;
-    $("#offline-reload").hidden = false;
-    setSyncStatus("Connection restored · reload to refresh data and resume editing.");
+    if (!offlineSyncPending) return;
+    $("#offline-reload").hidden = true;
+    setSyncStatus("Connection restored · uploading saved offline changes…");
+    void flushOfflineSync();
   });
   $("#offline-reload").addEventListener("click", () => location.reload());
   $("#offline-open").addEventListener("click", openOfflineWorkspace);

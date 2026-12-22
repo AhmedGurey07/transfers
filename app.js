@@ -735,6 +735,15 @@
     const firstItem = (catalogPage - 1) * CATALOG_PAGE_SIZE;
     const visible = filtered.slice(firstItem, firstItem + CATALOG_PAGE_SIZE);
     const reservationIndex = visible.length ? getCatalogReservationIndex() : null;
+    const searchQuery = $("#catalog-search").value.trim().toLocaleLowerCase();
+    const searchedCode = extractCatalogCode(searchQuery);
+    const normalizedSearchCode = searchQuery.replace(/[\[\]]/g, "").trim();
+    const summaryCode = searchedCode && normalizedSearchCode === searchedCode
+      ? searchedCode
+      : "";
+    const summaryItems = summaryCode
+      ? filtered.filter((item) => extractCatalogCode(item.product) === summaryCode)
+      : [];
     const target = $("#catalog-products");
     target.replaceChildren(...visible.map((item, index) => {
       const productIndex = catalogProductIndexes.get(item) ?? -1;
@@ -905,12 +914,12 @@
       row.append(product, quantity, qtyItem, taken, rQuantity, uomN, unit, status, reserved, available, actions);
       return row;
     }));
-    if (catalogPage === pageCount && filtered.length) {
-      const sumField = (field) => filtered.reduce((total, item) =>
+    if (catalogPage === pageCount && summaryItems.length) {
+      const sumField = (field) => summaryItems.reduce((total, item) =>
         total + catalogNumericValues(item[field]).reduce((subtotal, value) => subtotal + value, 0), 0);
-      const units = [...new Set(filtered.map((item) => String(item.unit || "").trim()).filter(Boolean))];
+      const units = [...new Set(summaryItems.map((item) => String(item.unit || "").trim()).filter(Boolean))];
       const summaryValues = [
-        "TOTAL",
+        `TOTAL ${summaryCode.toLocaleUpperCase()}`,
         formatCatalogNumber(String(sumField("quantities"))),
         "",
         formatCatalogNumber(String(sumField("taken"))),
@@ -918,9 +927,9 @@
         formatCatalogNumber(String(sumField("uomNs"))),
         units.length === 1 ? units[0] : units.length ? units.join(", ") : "—",
         "—",
-        formatCatalogNumber(String(filtered.reduce((total, item) =>
+        formatCatalogNumber(String(summaryItems.reduce((total, item) =>
           total + reservedQuantityFor(item, true, reservationIndex), 0))),
-        formatCatalogNumber(String(filtered.reduce((total, item) =>
+        formatCatalogNumber(String(summaryItems.reduce((total, item) =>
           total + availableStockAfterReservations(item, reservationIndex), 0))),
         ""
       ];

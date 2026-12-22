@@ -1,16 +1,16 @@
 {
-  "version": 99,
-  "baseUrl": "https://ahmedgurey07.github.io/transfers/web-updates/v99/",
+  "version": 100,
+  "baseUrl": "https://ahmedgurey07.github.io/transfers/web-updates/v100/",
   "files": [
     {
       "path": "app.js",
-      "sha256": "cde21112cb57d954d0c56b98a15ffcbe3941f6a22e18ae5baf52d67f03311ef6",
-      "size": 580508
+      "sha256": "02d98f77bd6d1e1849d5d1184da914ca59793172a3d6d9a5e87a494b5555de41",
+      "size": 581724
     },
     {
       "path": "index.html",
-      "sha256": "b27fb76cff1d078d9ce7b7d2024ce0c9525bceb1420dbca221869671ff8eed80",
-      "size": 91228
+      "sha256": "b44bffdd6d03dc5553797b1c665a85c66dac96704b77e1b36a4ad4a70afc7c7f",
+      "size": 91230
     },
     {
       "path": "manifest.webmanifest",
@@ -24,8 +24,8 @@
     },
     {
       "path": "service-worker.js",
-      "sha256": "6dca0bdfda9c7005bd564e29908f81f90d6305fdda35adda0370d7cbedb2f284",
-      "size": 3091
+      "sha256": "8aa6f6b7fd3becb6df1316053a41b4bba3d95c909bd75afe81464a235e6ce607",
+      "size": 3093
     },
     {
       "path": "shaafici-app-icon.png",
@@ -79,8 +79,8 @@
     },
     {
       "path": "styles.css",
-      "sha256": "2a3b679855ac67f9016d6232fa2384e6f0d95046d35ba31ad7aaa93265cc95a5",
-      "size": 187165
+      "sha256": "c94cb10b673eaf97e5f7b831879970d7d11960d074ff72c593911eea71241001",
+      "size": 188062
     },
     {
       "path": "supabase-config.js",

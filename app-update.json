@@ -3,7 +3,7 @@
   "versionName": "1.13",
   "apkUrl": "https://ahmedgurey07.github.io/transfers/downloads/shaafici-order-desk-v14.apk",
   "sha256": "d4ed5671988910587635d700c32180a44961c923d480f4ff32eedb10222b7fe5",
-  "webVersion": 99,
+  "webVersion": 100,
   "webManifestUrl": "https://ahmedgurey07.github.io/transfers/web-update.json",
-  "webManifestSha256": "303b56c7c99d985be2b13f0bcea342d8b7a6d65e3b83412654e6fdbb0a349576"
+  "webManifestSha256": "f92c312119e914c1cd07fbede9f345fe69fc02987aec6f30acccdc7285cb061e"
 }

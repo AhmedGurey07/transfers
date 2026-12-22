@@ -1732,10 +1732,6 @@
     }
     item.quantities = [...(item.quantities || [])];
     item.quantities[0] = formatCatalogNumber(nextQuantity);
-    if (direction > 0) {
-      item.taken = [...(item.taken || [])];
-      item.taken[0] = "0";
-    }
     recalculateCatalogProduct(item);
     const adjustment = {
       id: `${Date.now()}-${Math.random().toString(36).slice(2)}`,
@@ -2610,12 +2606,21 @@
       void saveOfflineSnapshot();
       return;
     }
-    const { error } = await supabaseClient.from("workspace_catalog").upsert({
-      catalog_key: "default",
-      location_id: activeLocationId,
-      data,
-      updated_at: new Date().toISOString()
-    }, { onConflict: "location_id,catalog_key" });
+    let error;
+    for (let attempt = 0; attempt < 3; attempt += 1) {
+      const response = await supabaseClient.from("workspace_catalog").upsert({
+        catalog_key: "default",
+        location_id: activeLocationId,
+        data,
+        updated_at: new Date().toISOString()
+      }, { onConflict: "location_id,catalog_key" });
+      error = response.error;
+      if (!error) break;
+      const status = String(error?.status || error?.code || "");
+      const message = String(error?.message || "");
+      if (status !== "504" && !/\b504\b|gateway timeout/i.test(message)) break;
+      if (attempt < 2) await new Promise((resolve) => window.setTimeout(resolve, 700 * (attempt + 1)));
+    }
     if (error) throw formatLocationSaveError(error, "catalog");
     if (!skipOfflineSnapshot) await saveOfflineSnapshot();
   }

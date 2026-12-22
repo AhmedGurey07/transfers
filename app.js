@@ -5413,7 +5413,7 @@
       } catch (error) {
         console.warn("Could not keep a local order backup.", error);
       }
-      await saveOfflineSnapshot();
+      void saveOfflineSnapshot();
       return true;
     }
     try {

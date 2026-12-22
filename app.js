@@ -3039,7 +3039,11 @@
         const result = await response.json();
         if (!response.ok || !result.ok) throw new Error(result.error || "Could not upload the workbook.");
         products = result.data.products;
-        catalogData = result.data;
+        catalogData = {
+          ...currentCatalogData(),
+          ...result.data,
+          products: result.data.products
+        };
         lastSyncedVersion = result.data.version;
       } else {
         products = await readCatalogWorkbook(file);

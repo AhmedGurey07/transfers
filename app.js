@@ -462,22 +462,6 @@
     if (exactMatches.length) return exactMatches;
     return productsByCodeFamily.get(getCatalogCodeFamily(normalizedCode)) || [];
   }
-  function getCatalogCodeQuantityTotal(item) {
-    const code = extractCatalogCode(item?.product);
-    if (!code) return null;
-    const matches = productsByCode.get(code) || [];
-    let total = 0;
-    let hasQuantity = false;
-    matches.forEach((match) => {
-      (match.quantities || []).forEach((value) => {
-        const quantity = Number(value);
-        if (!Number.isFinite(quantity)) return;
-        total += quantity;
-        hasQuantity = true;
-      });
-    });
-    return hasQuantity ? total : 0;
-  }
   function getCatalogMatchChoices(product) {
     const code = extractCatalogCode(product);
     const matches = getCatalogProductsByCode(code);
@@ -547,7 +531,7 @@
 
   const CATALOG_PAGE_SIZE = TABLE_PAGE_SIZE;
   const catalogFilterFields = [
-    ["product", "PRODUCT"], ["quantities", "QUANTITY"], ["codeTotal", "CODE TOTAL"], ["qtyItems", "Q/ITEM"],
+    ["product", "PRODUCT"], ["quantities", "QUANTITY"], ["qtyItems", "Q/ITEM"],
     ["taken", "TAKEN"], ["rQuantities", "R/QUANTITY"], ["uomNs", "UOM/N"],
     ["unit", "UOM"], ["statuses", "STS"]
   ];
@@ -773,14 +757,6 @@
       product.append(productLink);
       const quantity = document.createElement("td");
       quantity.textContent = formatCatalogValues(item.quantities);
-      const codeTotal = document.createElement("td");
-      const codeQuantityTotal = getCatalogCodeQuantityTotal(item);
-      codeTotal.textContent = codeQuantityTotal === null
-        ? "—"
-        : formatCatalogNumber(String(codeQuantityTotal));
-      codeTotal.title = codeQuantityTotal === null
-        ? "No product code"
-        : "Total quantity for all products with this code";
       const qtyItem = document.createElement("td");
       qtyItem.textContent = formatCatalogValues(item.qtyItems);
       const taken = document.createElement("td");
@@ -926,9 +902,38 @@
       if (!cloudDeployment || hasWorkspacePermission("catalog.products.manage")) actionButtons.append(deleteProduct);
       actions.append(actionButtons);
       actions.append(expand);
-      row.append(product, quantity, codeTotal, qtyItem, taken, rQuantity, uomN, unit, status, reserved, available, actions);
+      row.append(product, quantity, qtyItem, taken, rQuantity, uomN, unit, status, reserved, available, actions);
       return row;
     }));
+    if (catalogPage === pageCount && filtered.length) {
+      const sumField = (field) => filtered.reduce((total, item) =>
+        total + catalogNumericValues(item[field]).reduce((subtotal, value) => subtotal + value, 0), 0);
+      const units = [...new Set(filtered.map((item) => String(item.unit || "").trim()).filter(Boolean))];
+      const summaryValues = [
+        "TOTAL",
+        formatCatalogNumber(String(sumField("quantities"))),
+        formatCatalogNumber(String(sumField("qtyItems"))),
+        formatCatalogNumber(String(sumField("taken"))),
+        formatCatalogNumber(String(sumField("rQuantities"))),
+        formatCatalogNumber(String(sumField("uomNs"))),
+        units.length === 1 ? units[0] : units.length ? units.join(", ") : "—",
+        "—",
+        formatCatalogNumber(String(filtered.reduce((total, item) =>
+          total + reservedQuantityFor(item, true, reservationIndex), 0))),
+        formatCatalogNumber(String(filtered.reduce((total, item) =>
+          total + availableStockAfterReservations(item, reservationIndex), 0))),
+        ""
+      ];
+      const summaryRow = document.createElement("tr");
+      summaryRow.className = "catalog-summary-row";
+      summaryRow.title = "Totals for the filtered catalog products";
+      summaryRow.append(...summaryValues.map((value) => {
+        const cell = document.createElement("td");
+        cell.textContent = value;
+        return cell;
+      }));
+      target.append(summaryRow);
+    }
     labelTableRows(target);
     $("#catalog-view-count").textContent = filtered.length.toLocaleString("en");
     const showing = visible.length;
@@ -1198,13 +1203,9 @@
 
   function openCatalogPreview(item) {
     const reservationIndex = getCatalogReservationIndex();
-    const codeQuantityTotal = getCatalogCodeQuantityTotal(item);
     const details = [
       ["Product", item.product],
       ["Quantity", formatCatalogValues(item.quantities)],
-      ["Code total", codeQuantityTotal === null
-        ? "—"
-        : formatCatalogNumber(String(codeQuantityTotal))],
       ["Q/ITEM", formatCatalogValues(item.qtyItems)],
       ["Taken", formatCatalogValues(item.taken)],
       ["R/QUANTITY", formatCatalogValues(item.rQuantities)],
@@ -2578,12 +2579,11 @@
       showToast("You do not have permission to export workspace data.");
       return;
     }
-    const headers = ["PRODUCT / DESCRIPTION", "QUANTITY", "CODE TOTAL", "Q/ITEM", "TAKEN", "R/QUANTITY", "UOM/N", "UOM", "STS", "RESERVED", "AVAILABLE"];
+    const headers = ["PRODUCT / DESCRIPTION", "QUANTITY", "Q/ITEM", "TAKEN", "R/QUANTITY", "UOM/N", "UOM", "STS", "RESERVED", "AVAILABLE"];
     const reservationIndex = getCatalogReservationIndex();
     const rows = getFilteredCatalogRows().map((item) => [
       item.product,
       item.quantities,
-      getCatalogCodeQuantityTotal(item),
       item.qtyItems,
       item.taken,
       item.rQuantities,

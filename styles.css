@@ -381,27 +381,30 @@ table { border-collapse: collapse; width: 100%; text-align: left; }
 #catalog-products tr:nth-child(even) { background: #fbfdfb; }
 #catalog-products tr { transition: background .15s, box-shadow .15s; cursor: pointer; }
 #catalog-products tr:hover { background: #f0f8f2; box-shadow: inset 3px 0 0 #4e9b69; }
+#catalog-products tr.catalog-summary-row { background: #eaf5ed; cursor: default; }
+#catalog-products tr.catalog-summary-row:hover { background: #eaf5ed; box-shadow: none; }
+#catalog-products tr.catalog-summary-row td { color: #183c2b; font-size: 11px; font-weight: 900; }
+#catalog-products tr.catalog-summary-row td:first-child { color: #126b4b; }
+#catalog-products tr.catalog-summary-row td:last-child { background: #eaf5ed; }
 #catalog-products td { font-size: 10px; font-weight: 800; }
 #catalog-products td:nth-child(1) { color: #126b4b; }
 #catalog-products td:nth-child(2) { color: #245c9c; font-variant-numeric: tabular-nums; }
-#catalog-products td:nth-child(3) { color: #0b7772; font-size: 12px; font-variant-numeric: tabular-nums; }
-#catalog-products td:nth-child(4) { color: #76459a; font-variant-numeric: tabular-nums; }
-#catalog-products td:nth-child(5) { color: #a5532a; font-variant-numeric: tabular-nums; }
-#catalog-products td:nth-child(6) { color: #000; font-size: 12px; font-variant-numeric: tabular-nums; }
-#catalog-products td:nth-child(7) { color: #087c78; font-variant-numeric: tabular-nums; }
-#catalog-products td:nth-child(8) { color: #735a18; }
-#catalog-products td:nth-child(9) { color: #3f568b; }
+#catalog-products td:nth-child(3) { color: #76459a; font-variant-numeric: tabular-nums; }
+#catalog-products td:nth-child(4) { color: #a5532a; font-variant-numeric: tabular-nums; }
+#catalog-products td:nth-child(5) { color: #000; font-size: 12px; font-variant-numeric: tabular-nums; }
+#catalog-products td:nth-child(6) { color: #087c78; font-variant-numeric: tabular-nums; }
+#catalog-products td:nth-child(7) { color: #735a18; }
+#catalog-products td:nth-child(8) { color: #3f568b; }
+#catalog-products td:nth-child(9) { color: #59645d; font-variant-numeric: tabular-nums; }
 #catalog-products td:nth-child(10) { color: #59645d; font-variant-numeric: tabular-nums; }
-#catalog-products td:nth-child(11) { color: #59645d; font-variant-numeric: tabular-nums; }
 .catalog-table th:nth-child(1) { color: #126b4b; }
 .catalog-table th:nth-child(2) { color: #245c9c; }
-.catalog-table th:nth-child(3) { color: #0b7772; font-size: 9.5px; }
-.catalog-table th:nth-child(4) { color: #76459a; }
-.catalog-table th:nth-child(5) { color: #a5532a; }
-.catalog-table th:nth-child(6) { color: #000; font-size: 9.5px; }
-.catalog-table th:nth-child(7) { color: #087c78; }
-.catalog-table th:nth-child(8) { color: #735a18; }
-.catalog-table th:nth-child(9) { color: #3f568b; }
+.catalog-table th:nth-child(3) { color: #76459a; }
+.catalog-table th:nth-child(4) { color: #a5532a; }
+.catalog-table th:nth-child(5) { color: #000; font-size: 9.5px; }
+.catalog-table th:nth-child(6) { color: #087c78; }
+.catalog-table th:nth-child(7) { color: #735a18; }
+.catalog-table th:nth-child(8) { color: #3f568b; }
 .catalog-preview-backdrop { position: fixed; z-index: 80; inset: 0; display: grid; place-items: center; padding: 20px; background: rgba(26, 43, 31, .38); }
 .catalog-preview-backdrop[hidden] { display: none; }
 .catalog-preview-dialog { position: relative; width: min(560px, 100%); max-height: min(80vh, 620px); overflow: auto; padding: 25px; border: 1px solid #d5e5d8; border-radius: 16px; background: linear-gradient(145deg, #fff, #f5faf6); box-shadow: 0 22px 65px rgba(19, 51, 29, .25); }
@@ -1748,7 +1751,9 @@ form .auth-field input::placeholder {
   #catalog-view .catalog-table th:nth-child(6) { width: 8%; }
   #catalog-view .catalog-table th:nth-child(7) { width: 6%; }
   #catalog-view .catalog-table th:nth-child(8) { width: 6%; }
-  #catalog-view .catalog-table th:nth-child(9) { width: 21%; }
+  #catalog-view .catalog-table th:nth-child(9) { width: 7%; }
+  #catalog-view .catalog-table th:nth-child(10) { width: 7%; }
+  #catalog-view .catalog-table th:nth-child(11) { width: 7%; }
   #catalog-view .catalog-table th { font-size: 0; }
   #catalog-view .catalog-table th::after {
     display: block;
@@ -1766,7 +1771,9 @@ form .auth-field input::placeholder {
   #catalog-view .catalog-table th:nth-child(6)::after { content: "U/N"; }
   #catalog-view .catalog-table th:nth-child(7)::after { content: "UOM"; }
   #catalog-view .catalog-table th:nth-child(8)::after { content: "STS"; }
-  #catalog-view .catalog-table th:nth-child(9)::after { content: "ACTIONS"; }
+  #catalog-view .catalog-table th:nth-child(9)::after { content: "RSV"; }
+  #catalog-view .catalog-table th:nth-child(10)::after { content: "AVL"; }
+  #catalog-view .catalog-table th:nth-child(11)::after { content: "ACTIONS"; }
   #catalog-view .catalog-table td {
     display: table-cell;
     min-width: 0;
@@ -2463,18 +2470,16 @@ form .auth-field input::placeholder {
   #catalog-view .catalog-table th:nth-child(8) { width: 6%; }
   #catalog-view .catalog-table th:nth-child(9) { width: 7%; }
   #catalog-view .catalog-table th:nth-child(10) { width: 7%; }
-  #catalog-view .catalog-table th:nth-child(11) { width: 7%; }
-  #catalog-view .catalog-table th:nth-child(12) { width: 8%; }
-  #catalog-view .catalog-table th:nth-child(3)::after { content: "CODE"; }
-  #catalog-view .catalog-table th:nth-child(4)::after { content: "Q/I"; }
-  #catalog-view .catalog-table th:nth-child(5)::after { content: "OUT"; }
-  #catalog-view .catalog-table th:nth-child(6)::after { content: "REM"; }
-  #catalog-view .catalog-table th:nth-child(7)::after { content: "U/N"; }
-  #catalog-view .catalog-table th:nth-child(8)::after { content: "UOM"; }
-  #catalog-view .catalog-table th:nth-child(9)::after { content: "STS"; }
-  #catalog-view .catalog-table th:nth-child(10)::after { content: "RSV"; }
-  #catalog-view .catalog-table th:nth-child(11)::after { content: "AVL"; }
-  #catalog-view .catalog-table th:nth-child(12)::after { content: "ACTIONS"; }
+  #catalog-view .catalog-table th:nth-child(11) { width: 15%; }
+  #catalog-view .catalog-table th:nth-child(3)::after { content: "Q/I"; }
+  #catalog-view .catalog-table th:nth-child(4)::after { content: "OUT"; }
+  #catalog-view .catalog-table th:nth-child(5)::after { content: "REM"; }
+  #catalog-view .catalog-table th:nth-child(6)::after { content: "U/N"; }
+  #catalog-view .catalog-table th:nth-child(7)::after { content: "UOM"; }
+  #catalog-view .catalog-table th:nth-child(8)::after { content: "STS"; }
+  #catalog-view .catalog-table th:nth-child(9)::after { content: "RSV"; }
+  #catalog-view .catalog-table th:nth-child(10)::after { content: "AVL"; }
+  #catalog-view .catalog-table th:nth-child(11)::after { content: "ACTIONS"; }
   #catalog-view .catalog-table th:last-child { background: #1c5638 !important; }
 }
 

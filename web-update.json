@@ -1,21 +1,21 @@
 {
-  "version": 114,
-  "baseUrl": "https://ahmedgurey07.github.io/transfers/web-updates/v114/",
+  "version": 115,
+  "baseUrl": "https://ahmedgurey07.github.io/transfers/web-updates/v115/",
   "files": [
     {
       "path": "app.js",
-      "sha256": "7b10cc184f45038291a52cbf168942591d842dae817f212fd45994c5cf7c04b8",
-      "size": 586783
+      "sha256": "17096c5be9ae4177399db7b8c2c4f253ea4c50ba36af19cb4dc6f5d958f7df88",
+      "size": 574038
     },
     {
       "path": "index.html",
-      "sha256": "d072ec9959e457a4abca9cfcecd603f8ab7a4682642f96d7746ee38373900d80",
-      "size": 91230
+      "sha256": "462fe0d493c235caccef630c4bedd6c5d5f093af492efd572f26be7785e6ce51",
+      "size": 90420
     },
     {
       "path": "manifest.webmanifest",
-      "sha256": "19add60c1bbb7cc21b7e86ca5eb01316f795ed236ed3dd5cdb11420de8399fd1",
-      "size": 446
+      "sha256": "64b9891e0c4def4e94c2d13781e4854fbda60cad098bc25e77403adf04f1270f",
+      "size": 428
     },
     {
       "path": "products.js",
@@ -24,8 +24,8 @@
     },
     {
       "path": "service-worker.js",
-      "sha256": "6c9bbe803eb5e8196e066f826d9d84d2a981221fcdb81a04e4692a9e4798093d",
-      "size": 3093
+      "sha256": "3c2a3a9920e116980cc3c0265485d747fcc769298d4b1fba99b8c36fb8237716",
+      "size": 3002
     },
     {
       "path": "shaafici-app-icon.png",
@@ -79,13 +79,13 @@
     },
     {
       "path": "styles.css",
-      "sha256": "6359fbe6c9d402fb7517fbd3eeed24f69bc5bca50796423baddfc08f400cb4b9",
-      "size": 188455
+      "sha256": "e98d940bb46b0d0a6d909116eeafdc501cb1d96d29cce48e1760ade3faa09d3b",
+      "size": 185091
     },
     {
       "path": "supabase-config.js",
-      "sha256": "3cf452f89ea54a35650a13de407df13ae326b6ba14ac57157dedcb89fd1800c6",
-      "size": 149
+      "sha256": "10157527ea15f415cc720613babb15d598fffcd5d1353ffb5ea5778ea1a14086",
+      "size": 145
     },
     {
       "path": "vendor/html2canvas/LICENSE",

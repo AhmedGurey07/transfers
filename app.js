@@ -396,6 +396,7 @@
   let previousCatalogVersion = null;
   let selectedCatalogUploadBatchId = "";
   let catalogEditHistory = [];
+  let catalogCycleStartedAt = 0;
   let catalogApprovals = [];
   let returnedTiles = [];
   let returnedTilesSetupError = "";
@@ -672,7 +673,8 @@
       });
     };
     orders.forEach((order) => {
-      if (order.deletedAt || !Number(order.createdAt)) return;
+      const createdAt = Number(order.createdAt) || 0;
+      if (order.deletedAt || !createdAt || catalogCycleStartedAt && createdAt < catalogCycleStartedAt) return;
       (order.items || []).forEach((orderItem) => {
         const ordered = Number(orderItem.ordered);
         if (ordered > 0) addHistoryQuantity(orderItem.product, orderItem.qtyItem, ordered);
@@ -680,7 +682,8 @@
     });
     catalogAdjustments.forEach((adjustment) => {
       const amount = Number(adjustment.amount);
-      if (Number.isFinite(amount)) {
+      const timestamp = Number(adjustment.timestamp) || 0;
+      if (Number.isFinite(amount) && (!catalogCycleStartedAt || timestamp >= catalogCycleStartedAt)) {
         addHistoryQuantity(adjustment.product, adjustment.qtyItem, Math.abs(amount));
       }
     });
@@ -690,8 +693,10 @@
       const taken = Array.isArray(catalogItem.taken) ? [...catalogItem.taken] : [];
       const history = historyByProduct.get(catalogItem);
       quantities.forEach((_, stockIndex) => {
-        if (!history?.rows[stockIndex]) return;
-        const historyValue = formatCatalogNumber(history.totals[stockIndex] || 0);
+        const historyValue = history?.rows[stockIndex]
+          ? formatCatalogNumber(history.totals[stockIndex] || 0)
+          : catalogCycleStartedAt ? "0" : null;
+        if (historyValue === null) return;
         if (String(taken[stockIndex] ?? "") === historyValue) return;
         taken[stockIndex] = historyValue;
         changed = true;
@@ -2454,6 +2459,7 @@
   function applySyncedSourceData(data) {
     validateSyncedSourceData(data);
     productCatalog = data.products;
+    catalogCycleStartedAt = Number(data.catalogCycleStartedAt) || 0;
     previousCatalogVersion = data.previousCatalogVersion
       && Array.isArray(data.previousCatalogVersion.products)
       ? data.previousCatalogVersion
@@ -2482,6 +2488,7 @@
       };
     });
     renderProductCatalogOptions();
+    invalidateCatalogTakenHistorySync();
     renderPreviousCatalogRestoreButton();
     updateCatalogUploadCount();
     updateConverter();
@@ -2497,6 +2504,7 @@
     selectedCatalogUploadBatchId = "";
     catalogEditHistory = [];
     catalogApprovals = [];
+    catalogCycleStartedAt = 0;
     scheduledReportFrequency = "off";
     Object.keys(DEFAULT_CONVERTERS).forEach((key) => {
       converters[key] = { ...DEFAULT_CONVERTERS[key] };
@@ -2538,6 +2546,7 @@
       adjustments: catalogAdjustments,
       uploads: catalogUploadBatches,
       catalogEditHistory,
+      catalogCycleStartedAt,
       catalogApprovals,
       lowStockThreshold: LOW_STOCK_MAX_UOM_N,
       scheduledReportFrequency
@@ -2979,6 +2988,7 @@
     if (!window.confirm(`Replace the ${locationName(activeLocationId)} catalog with the products in this workbook?`)) return;
     setSyncStatus("Uploading Excel workbook…");
     try {
+      const cycleStartedAt = Date.now();
       let products;
       let catalogData;
       if (activeLocationId === DEFAULT_LOCATION_ID && localServer) {
@@ -2998,6 +3008,13 @@
         products = await readCatalogWorkbook(file);
         catalogData = { ...currentCatalogData(), products };
       }
+      products.forEach((item) => {
+        item.taken = (item.quantities || []).map(() => "0");
+        recalculateCatalogProduct(item);
+      });
+      catalogData.catalogCycleStartedAt = cycleStartedAt;
+      catalogCycleStartedAt = cycleStartedAt;
+      invalidateCatalogTakenHistorySync();
       const currentData = currentCatalogData();
       catalogData.previousCatalogVersion = currentData.products.length
         ? {
@@ -10784,13 +10801,18 @@
       dateCell.textContent = date;
       row.append(dateCell);
       const referenceCell = document.createElement("td");
+      const cyclePrefix = catalogCycleStartedAt
+        ? Number(entry.timestamp) < catalogCycleStartedAt
+          ? "Previous catalog cycle · "
+          : "Current catalog cycle · "
+        : "";
       if (entry.catalogEdit || entry.returnedTile || !canEditItemHistoryReference(entry)) {
-        referenceCell.textContent = entry.reference;
+        referenceCell.textContent = `${cyclePrefix}${entry.reference}`;
       } else {
         const referenceButton = document.createElement("button");
         referenceButton.type = "button";
         referenceButton.className = "item-history-reference-button";
-        referenceButton.textContent = entry.reference;
+        referenceButton.textContent = `${cyclePrefix}${entry.reference}`;
         referenceButton.title = "Edit reference";
         referenceButton.addEventListener("click", (event) => {
           event.stopPropagation();

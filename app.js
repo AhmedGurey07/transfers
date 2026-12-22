@@ -2562,7 +2562,7 @@
       );
   }
 
-  async function saveCatalogToCloud(data = currentCatalogData(), _syncWorkbook = false) {
+  async function saveCatalogToCloud(data = currentCatalogData(), _syncWorkbook = false, skipOfflineSnapshot = false) {
     if (offlineReadOnly) throw new Error("Offline access is read-only. Reconnect and reload before making changes.");
     if (!supabaseClient || !cloudUser) {
       throw new Error("Sign in to save catalog changes to the database.");
@@ -2574,7 +2574,7 @@
       updated_at: new Date().toISOString()
     }, { onConflict: "location_id,catalog_key" });
     if (error) throw formatLocationSaveError(error, "catalog");
-    await saveOfflineSnapshot();
+    if (!skipOfflineSnapshot) await saveOfflineSnapshot();
   }
 
   async function loadCatalogFromCloud(locationId = activeLocationId) {
@@ -11388,17 +11388,9 @@
       ? [] : applyOrderCatalogDelta(order, 1);
     catalogChanges = [...catalogChanges, ...orderCatalogChanges];
     const catalogChanged = catalogChanges.length > 0;
-    if (catalogChanged && cloudDeployment) {
-      try {
-        await saveCatalogToCloud(currentCatalogData());
-      } catch (error) {
-        productCatalog = previousCatalog;
-        indexProductCatalog();
-        console.error("Could not save order quantities to the catalog.", error);
-        showToast(error.message || "Could not update product quantities in the catalog.");
-        return;
-      }
-    }
+    const catalogSavePromise = catalogChanged && cloudDeployment
+      ? saveCatalogToCloud(currentCatalogData(), false, true)
+      : null;
     order.catalogTakenApplied = !pendingApproval && order.status !== "Cancelled"
       && orderCatalogChanges.length > 0;
     order.history = previousOrder ? [...previousOrder.history] : [];
@@ -11426,13 +11418,36 @@
       orderYearFilterCache.delete(orders);
       invalidateCatalogTakenHistorySync();
     }
-    if (!await persistOrders(order)) {
+    const orderSavePromise = persistOrders(order);
+    const [catalogSaveResult, orderSaveResult] = catalogSavePromise
+      ? await Promise.allSettled([catalogSavePromise, orderSavePromise])
+      : [null, await orderSavePromise];
+    if (catalogSaveResult?.status === "rejected") {
+      orders = previousOrders;
+      productCatalog = previousCatalog;
+      indexProductCatalog();
+      if (orderSaveResult?.status === "fulfilled" && orderSaveResult.value) {
+        try {
+          await persistOrders(previousOrder || { ...order, deletedAt: Date.now() });
+        } catch (error) {
+          console.error("Could not roll back the order after the catalog save failed.", error);
+        }
+      }
+      const error = catalogSaveResult.reason;
+      console.error("Could not save order quantities to the catalog.", error);
+      showToast(error?.message || "Could not update product quantities in the catalog.");
+      return;
+    }
+    const orderSaved = catalogSaveResult
+      ? orderSaveResult?.status === "fulfilled" && orderSaveResult.value
+      : orderSaveResult;
+    if (!orderSaved) {
       orders = previousOrders;
       if (catalogChanged) {
         productCatalog = previousCatalog;
         indexProductCatalog();
         try {
-          await saveCatalogToCloud(currentCatalogData());
+          await saveCatalogToCloud(currentCatalogData(), false, true);
         } catch (error) {
           console.error("Could not restore the catalog after the order save failed.", error);
         }

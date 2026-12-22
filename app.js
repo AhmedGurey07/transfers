@@ -4960,6 +4960,7 @@
         renderLoadedApp();
         setSyncStatus("Online · orders and drivers sync across signed-in devices.");
         subscribeToCloudChanges();
+        if (offlineSyncPending) void flushOfflineSync();
         void saveOfflineSnapshot();
         void loadWorkspaceMessages();
         if (cloudRole === "driver") {

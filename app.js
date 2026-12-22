@@ -2723,6 +2723,7 @@
         quantity: quantityText,
         qtyItem: qtyItemText,
         taken: takenText,
+        takenProvided: columns.taken !== undefined,
         rQuantity: remainder,
         uomN,
         unit: text(value("unit")),
@@ -2875,7 +2876,7 @@
       }
       item.quantities[index] = formatCatalogNumber(previousQuantity + incomingQuantity);
       if (qtyItem) item.qtyItems[index] = qtyItem;
-      if (isNewQuantity) item.taken[index] = String(incomingTaken);
+      if (isNewQuantity || row.takenProvided) item.taken[index] = String(incomingTaken);
       item.unit = item.unit || row.unit || "PCS";
       recalculateCatalogProduct(item);
       uploadLines.push({

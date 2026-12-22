@@ -685,7 +685,9 @@
     catalogAdjustments.forEach((adjustment) => {
       const amount = Number(adjustment.amount);
       const timestamp = Number(adjustment.timestamp) || 0;
-      if (Number.isFinite(amount) && (!catalogCycleStartedAt || timestamp >= catalogCycleStartedAt)) {
+      const excelUpload = /excel upload/i.test(`${adjustment.reason || ""} ${adjustment.reference || ""}`);
+      if (!excelUpload && Number.isFinite(amount)
+        && (!catalogCycleStartedAt || timestamp >= catalogCycleStartedAt)) {
         addHistoryQuantity(adjustment.product, adjustment.qtyItem, Math.abs(amount));
       }
     });

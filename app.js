@@ -3043,6 +3043,25 @@
       const cycleStartedAt = Date.now();
       const products = await readCatalogWorkbook(file);
       const catalogData = { ...currentCatalogData(), products };
+      const uploadTimestamp = Date.now();
+      const uploadBatch = {
+        id: `${uploadTimestamp}-${Math.random().toString(36).slice(2)}`,
+        timestamp: uploadTimestamp,
+        date: dateValue(new Date(uploadTimestamp)),
+        fileName: file.name || "Uploaded workbook",
+        uploadedBy: usernameForUser(cloudUser),
+        items: products.map((item) => ({
+          product: item.product,
+          uploadedQuantity: Number(item.quantities?.[0]) || 0,
+          quantityAdded: Number(item.quantities?.[0]) || 0,
+          qtyItem: item.qtyItems?.[0] || "",
+          unit: item.unit || "PCS",
+          result: "Workbook catalog uploaded"
+        }))
+      };
+      catalogUploadBatches = [uploadBatch, ...catalogUploadBatches];
+      selectedCatalogUploadBatchId = uploadBatch.id;
+      catalogData.uploads = catalogUploadBatches;
       products.forEach((item) => {
         item.taken = (item.quantities || []).map(() => "0");
         recalculateCatalogProduct(item);
@@ -3060,6 +3079,7 @@
         : currentData.previousCatalogVersion;
       applySyncedSourceData(catalogData);
       await saveCatalogToCloud(catalogData, false);
+      updateCatalogUploadCount();
       renderOverview();
       setSyncStatus(`${locationName(activeLocationId)} catalog updated · ${products.length.toLocaleString("en")} products.`);
       showToast("Product catalog updated from Excel.");
@@ -10364,7 +10384,56 @@
   }
 
   let reportRows = [];
-  function renderReports() {
+  let reportExportColumns = ["type", "date", "reference", "branch", "product", "quantity", "unit"];
+  let activeReportMode = "standard";
+
+  function reportDateRange(period, selectedDate) {
+    const dateTime = dateTimeInputValue(selectedDate) || dateTimeLocalValue();
+    const date = new Date(dateTime);
+    if (Number.isNaN(date.getTime())) return null;
+    const start = new Date(date);
+    start.setHours(0, 0, 0, 0);
+    const end = new Date(date);
+    end.setHours(23, 59, 59, 999);
+    if (period === "week") {
+      start.setDate(start.getDate() - ((start.getDay() + 6) % 7));
+    } else if (period === "month") {
+      start.setDate(1);
+    } else if (period === "year") {
+      start.setMonth(0, 1);
+      end.setMonth(11, 31);
+    }
+    return { start: dateTimeLocalValue(start), end: dateTimeLocalValue(end) };
+  }
+
+  function orderTimestamp(order) {
+    const timestamp = new Date(orderDateTimeKey(order)).getTime();
+    return Number.isFinite(timestamp) ? timestamp : 0;
+  }
+
+  function renderReportTable(headers, rows) {
+    const headerRow = document.createElement("tr");
+    headerRow.append(...headers.map((header) => {
+        const cell = document.createElement("th");
+        cell.textContent = header;
+        return cell;
+      }));
+    $("#report-table-head").replaceChildren(headerRow);
+    const tableRows = rows.map((entry) => {
+      const row = document.createElement("tr");
+      const values = entry.tableValues || [];
+      values.forEach((value) => {
+        const cell = document.createElement("td");
+        cell.textContent = value;
+        row.append(cell);
+      });
+      return row;
+    });
+    $("#report-rows").replaceChildren(...tableRows);
+    $("#reports-empty").hidden = rows.length > 0;
+  }
+
+  function renderStandardReport() {
     const from = $("#report-date-from").value;
     const to = $("#report-date-to").value;
     const productQuery = $("#report-product-filter").value.trim().toLocaleLowerCase();
@@ -10425,23 +10494,199 @@
 
     reportRows = rows.sort((left, right) => right.date.localeCompare(left.date)
       || left.reference.localeCompare(right.reference, undefined, { numeric: true }));
+    reportExportColumns = ["type", "date", "reference", "branch", "product", "quantity", "unit"];
     $("#report-order-count").textContent = String(orderIds.size);
     $("#report-transfer-count").textContent = String(transferIds.size);
     $("#report-return-count").textContent = String(returnIds.size);
     $("#report-ordered-quantity").textContent = formatCatalogNumber(orderedQuantity);
     $("#report-returned-quantity").textContent = `${formatCatalogNumber(returnedCartons)} / ${formatCatalogNumber(returnedFiri)}`;
-    const tableRows = reportRows.map((entry) => {
-      const row = document.createElement("tr");
-      [entry.type, formatDate(entry.date), entry.reference, entry.branch || "—", entry.product || "—", entry.quantity, entry.unit]
-        .forEach((value) => {
-          const cell = document.createElement("td");
-          cell.textContent = value;
-          row.append(cell);
-        });
-      return row;
+    reportRows.forEach((entry) => {
+      entry.tableValues = [
+        entry.type,
+        formatDate(entry.date),
+        entry.reference,
+        entry.branch || "—",
+        entry.product || "—",
+        entry.quantity,
+        entry.unit
+      ];
     });
-    $("#report-rows").replaceChildren(...tableRows);
-    $("#reports-empty").hidden = reportRows.length > 0;
+    renderReportTable(
+      ["TYPE", "DATE", "REFERENCE", "BRANCH", "PRODUCT", "QUANTITY", "UNIT"],
+      reportRows
+    );
+  }
+
+  function renderTopSellingReport() {
+    const period = $("#report-period").value;
+    const range = period === "all"
+      ? null
+      : reportDateRange(period, $("#report-period-date").value);
+    const productQuery = $("#report-product-filter").value.trim().toLocaleLowerCase();
+    const branchQuery = $("#report-branch-filter").value.trim().toLocaleLowerCase();
+    const totals = new Map();
+    if (period !== "all" && !range) {
+      reportRows = [];
+      reportExportColumns = ["rank", "product", "quantity", "unit", "orders"];
+      renderReportTable(["RANK", "PRODUCT", "SOLD QTY", "UNIT", "ORDERS"], reportRows);
+      return;
+    }
+    orders.filter((order) => !order.deletedAt
+      && normalizeOrderStatus(order.status) !== "Cancelled"
+      && (period === "all" || matchesDateTimeRange(orderDateTimeKey(order), range.start, range.end)))
+      .filter((order) => !branchQuery || String(order.branch || "").toLocaleLowerCase().includes(branchQuery))
+      .forEach((order) => {
+        const orderProducts = new Set();
+        (order.items || []).forEach((item) => {
+          const product = String(item.product || "").trim();
+          if (!product || productQuery && !product.toLocaleLowerCase().includes(productQuery)) return;
+          const quantity = Number(item.ordered) || 0;
+          if (quantity <= 0) return;
+          const current = totals.get(product) || { product, quantity: 0, orders: new Set() };
+          current.quantity += quantity;
+          current.orders.add(order.id);
+          totals.set(product, current);
+          orderProducts.add(product);
+        });
+        orderProducts.forEach((product) => totals.get(product)?.orders.add(order.id));
+      });
+    reportRows = [...totals.values()]
+      .sort((left, right) => right.orders.size - left.orders.size
+        || right.quantity - left.quantity
+        || left.product.localeCompare(right.product, undefined, { sensitivity: "base" }))
+      .map((entry, index) => {
+        const catalogItem = getCatalogProduct(entry.product);
+        const row = {
+          rank: index + 1,
+          product: entry.product,
+          quantity: formatCatalogNumber(entry.quantity),
+          unit: catalogItem?.unit || "units",
+          orders: entry.orders.size
+        };
+        row.tableValues = [
+          String(row.rank),
+          row.product,
+          row.quantity,
+          row.unit,
+          String(row.orders)
+        ];
+        return row;
+      });
+    reportExportColumns = ["rank", "product", "quantity", "unit", "orders"];
+    renderReportTable(["RANK", "PRODUCT", "SOLD QTY", "UNIT", "ORDERS"], reportRows);
+  }
+
+  function renderStockShipmentReport() {
+    const productQuery = $("#report-product-filter").value.trim().toLocaleLowerCase();
+    const orderProducts = new Map();
+    orders.filter((order) => !order.deletedAt
+      && normalizeOrderStatus(order.status) !== "Cancelled")
+      .forEach((order) => {
+        (order.items || []).forEach((item) => {
+          const product = String(item.product || "").trim();
+          const quantity = Number(item.ordered) || 0;
+          if (!product || quantity <= 0) return;
+          const current = orderProducts.get(product.toLocaleLowerCase()) || {
+            product,
+            totalOrdered: 0,
+            orderIds: new Set(),
+            firstOrderTimestamp: orderTimestamp(order),
+            unit: item.unit || "units"
+          };
+          current.totalOrdered += quantity;
+          current.orderIds.add(order.id);
+          const timestamp = orderTimestamp(order);
+          if (timestamp && (!current.firstOrderTimestamp || timestamp < current.firstOrderTimestamp)) {
+            current.firstOrderTimestamp = timestamp;
+          }
+          orderProducts.set(product.toLocaleLowerCase(), current);
+        });
+      });
+    const orderEntries = [...orderProducts.values()]
+      .filter((entry) => !productQuery || entry.product.toLocaleLowerCase().includes(productQuery));
+    const now = Date.now();
+    reportRows = orderEntries.map((entry) => {
+      const catalogItem = getCatalogProduct(entry.product);
+      const remaining = catalogItem ? availableStockAfterReservations(catalogItem) : 0;
+      const daysSinceFirstOrder = entry.firstOrderTimestamp
+        ? Math.max(1, (now - entry.firstOrderTimestamp) / 86400000)
+        : 30;
+      const dailyDemand = entry.totalOrdered / daysSinceFirstOrder;
+      const suggestedNextShipment = Math.max(0, Math.ceil(dailyDemand * 30 - remaining));
+      const row = {
+        product: entry.product,
+        totalOrdered: formatCatalogNumber(entry.totalOrdered),
+        orderCount: entry.orderIds.size,
+        remaining: formatCatalogNumber(remaining),
+        suggestedNextShipment: formatCatalogNumber(suggestedNextShipment),
+        unit: catalogItem?.unit || entry.unit || "units"
+      };
+      row.tableValues = [
+        row.product,
+        `${row.totalOrdered} ${row.unit}`,
+        String(row.orderCount),
+        `${row.remaining} ${row.unit}`,
+        `${row.suggestedNextShipment} ${row.unit}`
+      ];
+      return row;
+    }).sort((left, right) => left.product.localeCompare(right.product, undefined, { sensitivity: "base" }));
+    reportExportColumns = [
+      "product", "totalOrdered", "orderCount", "remaining",
+      "suggestedNextShipment", "unit"
+    ];
+    renderReportTable([
+      "PRODUCT", "TOTAL ORDERED", "ORDER COUNT", "REMAINING",
+      "SUGGESTED NEXT SHIPMENT"
+    ], reportRows);
+  }
+
+  function renderReports() {
+    if (activeReportMode === "top-selling") renderTopSellingReport();
+    else if (activeReportMode === "stock-shipment") renderStockShipmentReport();
+    else renderStandardReport();
+  }
+
+  function setReportMode(mode) {
+    if (!["standard", "top-selling", "stock-shipment"].includes(mode)) return;
+    activeReportMode = mode;
+    const topSelling = mode === "top-selling";
+    const stockShipment = mode === "stock-shipment";
+    $("#report-date-from-field").hidden = topSelling || stockShipment;
+    $("#report-date-to-field").hidden = topSelling || stockShipment;
+    $("#report-period-controls").hidden = !topSelling;
+    $("#report-branch-field").hidden = stockShipment;
+    $("#report-summary-grid").hidden = topSelling || stockShipment;
+    $("#scheduled-report-form").hidden = topSelling || stockShipment;
+    ["standard", "top-selling", "stock-shipment"].forEach((name) => {
+      const active = name === mode;
+      $(`#report-mode-${name}`).setAttribute("aria-pressed", String(active));
+      $(`#report-mode-${name}`).classList.toggle("button-primary", active);
+      $(`#report-mode-${name}`).classList.toggle("button-secondary", !active);
+    });
+    if (topSelling) {
+      if (!$("#report-period-date").value) $("#report-period-date").value = dateTimeLocalValue();
+      syncReportPeriodControls();
+      $("#reports-description").textContent =
+        "Rank products by the number of orders; sold quantity is shown for comparison.";
+      $("#reports-empty-title").textContent = "No selling data";
+      $("#reports-empty-copy").textContent = "Try another period or product filter.";
+    } else if (stockShipment) {
+      $("#reports-description").textContent =
+        "Compare all order quantities with remaining stock and a 30-day shipment suggestion.";
+      $("#reports-empty-title").textContent = "No order products";
+      $("#reports-empty-copy").textContent = "No order items were found for the selected product filter.";
+    } else {
+      $("#reports-description").textContent =
+        "Summarize orders, transfers, returns, and quantities by date, product, or branch.";
+      $("#reports-empty-title").textContent = "No report data";
+      $("#reports-empty-copy").textContent = "Try changing the date, product, or branch filters.";
+    }
+    renderReports();
+  }
+
+  function syncReportPeriodControls() {
+    const allOrders = $("#report-period").value === "all";
+    $("#report-period-date").parentElement.hidden = allOrders;
   }
 
   function scheduledReportKey(kind) {
@@ -10519,7 +10764,7 @@
       showToast("There is no report data to export.");
       return;
     }
-    const columns = ["type", "date", "reference", "branch", "product", "quantity", "unit"];
+    const columns = reportExportColumns;
     const rows = reportRows.map((row) => columns.map((key) => row[key] ?? ""));
     try {
       await writeExcelWorkbook(columns, rows, "Report", `shaafici-report-${dateValue()}.xlsx`);
@@ -11982,13 +12227,23 @@
     if (cloudRole === "owner") void loadSentWorkspaceMessages();
   });
   $("#messages-mark-read").addEventListener("click", markWorkspaceMessagesRead);
-  ["report-date-from", "report-date-to", "report-product-filter", "report-branch-filter"]
+  ["report-date-from", "report-date-to", "report-product-filter", "report-branch-filter",
+    "report-period", "report-period-date"]
     .forEach((id) => $(`#${id}`).addEventListener("input", scheduleReportRender));
+  $("#report-period").addEventListener("change", () => {
+    syncReportPeriodControls();
+    renderReports();
+  });
+  $("#report-mode-standard").addEventListener("click", () => setReportMode("standard"));
+  $("#report-mode-top-selling").addEventListener("click", () => setReportMode("top-selling"));
+  $("#report-mode-stock-shipment").addEventListener("click", () => setReportMode("stock-shipment"));
   $("#report-clear-filters").addEventListener("click", () => {
     $("#report-date-from").value = "";
     $("#report-date-to").value = "";
     $("#report-product-filter").value = "";
     $("#report-branch-filter").value = "";
+    $("#report-period").value = "day";
+    $("#report-period-date").value = dateTimeLocalValue();
     renderReports();
   });
   $("#export-report").addEventListener("click", exportReportExcel);

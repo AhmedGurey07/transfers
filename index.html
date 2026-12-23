@@ -7,10 +7,10 @@
   <link rel="manifest" href="manifest.webmanifest?v=202611232334">
   <link rel="icon" type="image/png" sizes="512x512" href="shaafici-app-icon.png?v=202611232259">
   <title>SHAAFICI — Inventory</title>
-  <link rel="stylesheet" href="styles.css?v=web-115">
+  <link rel="stylesheet" href="styles.css?v=web-116">
   <script src="supabase-config.js"></script>
   <script src="products.js" defer></script>
-  <script src="app.js?v=web-119" defer></script>
+  <script src="app.js?v=web-129" defer></script>
 </head>
 <body>
   <section class="auth-gate" id="app-update-gate" aria-labelledby="app-update-title" hidden>
@@ -315,15 +315,19 @@
       </section>
 
       <section class="view" id="reports-view" aria-labelledby="reports-title">
-        <div class="page-heading"><div><p class="eyebrow">WORKSPACE REPORTS</p><h1 id="reports-title">Reports</h1><p class="welcome-copy">Summarize orders, transfers, returns, and quantities by date, product, or branch.</p></div><button class="button button-secondary" type="button" id="export-report">Export Excel</button></div>
+        <div class="page-heading"><div><p class="eyebrow">WORKSPACE REPORTS</p><h1 id="reports-title">Reports</h1><p class="welcome-copy" id="reports-description">Summarize orders, transfers, returns, and quantities by date, product, or branch.</p></div><div class="report-actions"><button class="button button-secondary" type="button" id="report-mode-standard" aria-pressed="true">General report</button><button class="button button-secondary" type="button" id="report-mode-top-selling" aria-pressed="false">Top Selling Items</button><button class="button button-secondary" type="button" id="report-mode-stock-shipment" aria-pressed="false">Stock &amp; Shipment Report</button><button class="button button-secondary" type="button" id="export-report">Export Excel</button></div></div>
         <div class="report-filters panel">
-          <label class="field"><span>From date and time</span><input id="report-date-from" type="datetime-local"></label>
-          <label class="field"><span>To date and time</span><input id="report-date-to" type="datetime-local"></label>
+          <label class="field" id="report-date-from-field"><span>From date and time</span><input id="report-date-from" type="datetime-local"></label>
+          <label class="field" id="report-date-to-field"><span>To date and time</span><input id="report-date-to" type="datetime-local"></label>
+          <div class="report-period-controls" id="report-period-controls" hidden>
+            <label class="field"><span>Sales period</span><select id="report-period"><option value="all">All orders</option><option value="day">Daily</option><option value="week">Weekly</option><option value="month">Monthly</option><option value="year">Yearly</option></select></label>
+            <label class="field"><span>Period date</span><input id="report-period-date" type="datetime-local"></label>
+          </div>
           <label class="field"><span>Product contains</span><input id="report-product-filter" type="search" placeholder="Any product"></label>
-          <label class="field"><span>Branch contains</span><input id="report-branch-filter" type="search" placeholder="Any branch"></label>
+          <label class="field" id="report-branch-field"><span>Branch contains</span><input id="report-branch-filter" type="search" placeholder="Any branch"></label>
           <button class="button button-secondary" type="button" id="report-clear-filters">Clear filters</button>
         </div>
-        <div class="report-summary-grid">
+        <div class="report-summary-grid" id="report-summary-grid">
           <article class="stat-card"><span class="stat-label">ORDERS</span><strong id="report-order-count">0</strong></article>
           <article class="stat-card"><span class="stat-label">TRANSFERS</span><strong id="report-transfer-count">0</strong></article>
           <article class="stat-card"><span class="stat-label">RETURNS</span><strong id="report-return-count">0</strong></article>
@@ -336,7 +340,7 @@
           <button class="button button-secondary" type="submit">Save schedule</button>
           <p id="scheduled-report-status" class="auth-status" role="status" aria-live="polite"></p>
         </form>
-        <div class="table-card"><div class="table-scroll"><table><thead><tr><th>TYPE</th><th>DATE</th><th>REFERENCE</th><th>BRANCH</th><th>PRODUCT</th><th>QUANTITY</th><th>UNIT</th></tr></thead><tbody id="report-rows"></tbody></table></div><div class="empty-state" id="reports-empty"><span class="empty-icon">▥</span><strong>No report data</strong><span>Try changing the date, product, or branch filters.</span></div></div>
+        <div class="table-card"><div class="table-scroll"><table><thead id="report-table-head"><tr><th>TYPE</th><th>DATE</th><th>REFERENCE</th><th>BRANCH</th><th>PRODUCT</th><th>QUANTITY</th><th>UNIT</th></tr></thead><tbody id="report-rows"></tbody></table></div><div class="empty-state" id="reports-empty"><span class="empty-icon">▥</span><strong id="reports-empty-title">No report data</strong><span id="reports-empty-copy">Try changing the date, product, or branch filters.</span></div></div>
       </section>
 
       <section class="view" id="transfer-history-view" aria-labelledby="transfer-history-title">

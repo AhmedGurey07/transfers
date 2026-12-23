@@ -10648,6 +10648,7 @@
 
   function setReportMode(mode) {
     if (!["standard", "top-selling", "stock-shipment"].includes(mode)) return;
+    if (mode !== "standard" && cloudDeployment && cloudRole !== "owner") return;
     activeReportMode = mode;
     const topSelling = mode === "top-selling";
     const stockShipment = mode === "stock-shipment";
@@ -10682,6 +10683,13 @@
       $("#reports-empty-copy").textContent = "Try changing the date, product, or branch filters.";
     }
     renderReports();
+  }
+
+  function updateReportAdminVisibility() {
+    const isFullAdmin = !cloudDeployment || cloudRole === "owner";
+    $("#report-mode-top-selling").hidden = !isFullAdmin;
+    $("#report-mode-stock-shipment").hidden = !isFullAdmin;
+    if (!isFullAdmin && activeReportMode !== "standard") setReportMode("standard");
   }
 
   function syncReportPeriodControls() {
@@ -12889,6 +12897,7 @@
     $("#export-catalog").hidden = cloudDeployment && !hasWorkspacePermission("workspace.export");
     $("#export-returned-tiles").hidden = cloudDeployment && !hasWorkspacePermission("workspace.export");
     $("#export-report").hidden = cloudDeployment && !hasWorkspacePermission("workspace.export");
+    updateReportAdminVisibility();
     $("#approvals-panel").hidden = !cloudDeployment || !hasWorkspacePermission("approvals.review");
     $("#account-avatar").hidden = !cloudDeployment;
     $("#sidebar-account-profile").hidden = false;

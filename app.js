@@ -382,6 +382,8 @@
   let cloudChannel = null;
   let cloudActivationPromise = null;
   let cloudRefreshTimer = null;
+  let cloudRefreshInProgress = false;
+  let cloudRefreshPending = false;
   let messageRefreshTimer = null;
   let invitationSetupPending = new URLSearchParams(location.hash.slice(1)).get("type") === "invite"
     || new URLSearchParams(location.search).get("type") === "invite";
@@ -506,7 +508,7 @@
     return matches.length === 1 ? matches[0] : undefined;
   }
 
-  function renderProductCatalogOptions() {
+  function renderProductCatalogOptions({ preserveTaken = false } = {}) {
     invalidateCatalogTakenHistorySync();
     const activeView = $(".view.active")?.id;
     if (activeView === "new-order-view" || activeView === "returned-tiles-view") {
@@ -515,7 +517,7 @@
     if (activeView === "catalog-view") {
       renderCatalogFilterOptions();
       renderCatalogFilterPanel();
-      renderProductCatalogTable();
+      renderProductCatalogTable({ preserveTaken });
     }
   }
 
@@ -637,7 +639,22 @@
     catalogAutocompleteDirty = true;
   }
 
-  function syncCatalogTakenWithItemHistory() {
+  function syncCatalogTakenWithItemHistory({ preserveTaken = false } = {}) {
+    if (preserveTaken) {
+      catalogTakenHistorySyncDirty = false;
+      catalogTakenHistorySyncOrders = orders;
+      catalogTakenHistorySyncProducts = productCatalog;
+      catalogTakenHistorySyncAdjustments = catalogAdjustments;
+      return;
+    }
+    if (catalogTakenHistorySyncAdjustments !== null
+      && catalogTakenHistorySyncAdjustments !== catalogAdjustments) {
+      catalogTakenHistorySyncDirty = false;
+      catalogTakenHistorySyncOrders = orders;
+      catalogTakenHistorySyncProducts = productCatalog;
+      catalogTakenHistorySyncAdjustments = catalogAdjustments;
+      return;
+    }
     if (!catalogTakenHistorySyncDirty
       && catalogTakenHistorySyncOrders === orders
       && catalogTakenHistorySyncProducts === productCatalog
@@ -682,16 +699,6 @@
         if (ordered > 0) addHistoryQuantity(orderItem.product, orderItem.qtyItem, ordered);
       });
     });
-    catalogAdjustments.forEach((adjustment) => {
-      const amount = Number(adjustment.amount);
-      const timestamp = Number(adjustment.timestamp) || 0;
-      const excelUpload = /excel upload/i.test(`${adjustment.reason || ""} ${adjustment.reference || ""}`);
-      if (!excelUpload && Number.isFinite(amount)
-        && (!catalogCycleStartedAt || timestamp >= catalogCycleStartedAt)) {
-        addHistoryQuantity(adjustment.product, adjustment.qtyItem, Math.abs(amount));
-      }
-    });
-
     productCatalog.forEach((catalogItem) => {
       const quantities = Array.isArray(catalogItem.quantities) ? catalogItem.quantities : [];
       const taken = Array.isArray(catalogItem.taken) ? [...catalogItem.taken] : [];
@@ -725,8 +732,8 @@
     });
   }
 
-  function renderProductCatalogTable({ preservePage = false } = {}) {
-    syncCatalogTakenWithItemHistory();
+  function renderProductCatalogTable({ preservePage = false, preserveTaken = false } = {}) {
+    syncCatalogTakenWithItemHistory({ preserveTaken });
     catalogActionMenuCleanup?.();
     if (!preservePage) catalogPage = 1;
     const headings = $("#catalog-headings");
@@ -1730,9 +1737,7 @@
       $("#catalog-adjust-status").classList.add("error");
       return;
     }
-    item.quantities = [...(item.quantities || [])];
-    item.quantities[0] = formatCatalogNumber(nextQuantity);
-    recalculateCatalogProduct(item);
+    applyCatalogQuantityAdjustment(item, nextQuantity);
     const adjustment = {
       id: `${Date.now()}-${Math.random().toString(36).slice(2)}`,
       timestamp: Date.now(),
@@ -1751,7 +1756,7 @@
     catalogAdjustments = [...catalogAdjustments, adjustment];
     try {
       await saveCatalogToCloud(currentCatalogData());
-      renderProductCatalogOptions();
+      renderProductCatalogOptions({ preserveTaken: direction > 0 });
       closeCatalogAdjustment();
       showToast("Product quantity adjustment saved.");
     } catch (error) {
@@ -2980,7 +2985,7 @@
       selectedCatalogUploadBatchId = uploadBatch.id;
       catalogAdjustments = [...catalogAdjustments, ...result.historyEntries];
       const uploadedProductNames = new Set(result.products.map((item) => item.product.toLocaleLowerCase()));
-      await saveCatalogToCloud(currentCatalogData());
+      await saveCatalogToCloud(currentCatalogData(), false, false, true);
       catalogUploadResultNames = uploadedProductNames;
       updateCatalogUploadCount();
       catalogStockFilter = "all";
@@ -3024,8 +3029,6 @@
       return;
     }
     if (!file) return;
-    const fileApp = location.protocol === "file:";
-    const localServer = fileApp || location.protocol === "http:" && ["127.0.0.1", "localhost"].includes(location.hostname);
     if (!cloudUser || !supabaseClient || !hasWorkspacePermission("catalog.import")) {
       setSyncStatus("Your account does not have permission to upload a catalog.", true);
       return;
@@ -3038,29 +3041,8 @@
     setSyncStatus("Uploading Excel workbook…");
     try {
       const cycleStartedAt = Date.now();
-      let products;
-      let catalogData;
-      if (activeLocationId === DEFAULT_LOCATION_ID && localServer) {
-        const apiBase = fileApp ? "http://127.0.0.1:8765" : "";
-        const response = await fetch(`${apiBase}/api/upload-workbook`, {
-          method: "POST",
-          body: file,
-          cache: "no-store",
-          mode: fileApp ? "cors" : "same-origin"
-        });
-        const result = await response.json();
-        if (!response.ok || !result.ok) throw new Error(result.error || "Could not upload the workbook.");
-        products = result.data.products;
-        catalogData = {
-          ...currentCatalogData(),
-          ...result.data,
-          products: result.data.products
-        };
-        lastSyncedVersion = result.data.version;
-      } else {
-        products = await readCatalogWorkbook(file);
-        catalogData = { ...currentCatalogData(), products };
-      }
+      const products = await readCatalogWorkbook(file);
+      const catalogData = { ...currentCatalogData(), products };
       products.forEach((item) => {
         item.taken = (item.quantities || []).map(() => "0");
         recalculateCatalogProduct(item);
@@ -3503,6 +3485,21 @@
     } else if (activeView === "print-preview") refreshPreview();
   }
 
+  async function withSupabaseQueryTimeout(queryPromise, timeoutMs = 2500) {
+    let timer;
+    const timeout = new Promise((resolve) => {
+      timer = setTimeout(() => resolve({
+        data: null,
+        error: { code: "57014", message: "Supabase query timed out." }
+      }), timeoutMs);
+    });
+    try {
+      return await Promise.race([queryPromise, timeout]);
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
   async function fetchPagedOrderRows(columns, { locationId = "", includeUnassigned = false } = {}) {
     const pageSize = 500;
     const rows = [];
@@ -3515,9 +3512,9 @@
         query = query.eq("location_id", locationId);
       }
       if (lastId) query = query.gt("id", lastId);
-      const { data, error } = await query
+      const { data, error } = await withSupabaseQueryTimeout(query
         .order("id", { ascending: true })
-        .limit(pageSize);
+        .limit(pageSize));
       if (error) return { data: null, error };
       rows.push(...(data || []));
       if ((data || []).length < pageSize) return { data: rows, error: null };
@@ -4848,9 +4845,13 @@
   }
 
   function scheduleCloudRefresh() {
+    cloudRefreshPending = true;
     clearTimeout(cloudRefreshTimer);
     cloudRefreshTimer = window.setTimeout(async () => {
       if (!cloudUser) return;
+      if (cloudRefreshInProgress) return;
+      cloudRefreshPending = false;
+      cloudRefreshInProgress = true;
       try {
         if (cloudRole === "driver") await loadDriverCloudData();
         else await loadCloudData(false);
@@ -4864,6 +4865,9 @@
           renderSavedDrivers();
         }
         setSyncStatus(`Online refresh failed — ${error.message}`, true);
+      } finally {
+        cloudRefreshInProgress = false;
+        if (cloudRefreshPending && cloudUser) scheduleCloudRefresh();
       }
     }, 250);
   }
@@ -4962,10 +4966,23 @@
         if (cloudRole === "driver" && !cloudDriverKey) {
           throw new Error("This driver account is not linked to a saved driver. Ask the Full Admin to link it.");
         }
-        if (cloudRole === "driver") await loadDriverCloudData();
-        else {
-          await loadCloudData(false, { render: false, saveSnapshot: false });
-          void applyYesterdayOrderTransfers();
+        const cloudDataLoad = cloudRole === "driver"
+          ? loadDriverCloudData()
+          : loadCloudData(false, { render: false, saveSnapshot: false });
+        if (cachedPreviewShown) {
+          void cloudDataLoad.then(() => {
+            if (cloudUser?.id !== user.id) return;
+            renderLoadedWorkspaceData();
+            setSyncStatus("Online · orders and drivers sync across signed-in devices.");
+            void saveOfflineSnapshot();
+            if (cloudRole !== "driver") void applyYesterdayOrderTransfers();
+          }).catch((error) => {
+            console.error("Background workspace refresh failed.", error);
+            setSyncStatus("Showing cached workspace · online refresh unavailable.", true);
+          });
+        } else {
+          await cloudDataLoad;
+          if (cloudRole !== "driver") void applyYesterdayOrderTransfers();
         }
         offlineReadOnly = false;
         $("#app-shell").classList.remove("offline-read-only");
@@ -5021,6 +5038,8 @@
     cloudChannel = null;
     clearTimeout(cloudRefreshTimer);
     clearTimeout(messageRefreshTimer);
+    cloudRefreshPending = false;
+    cloudRefreshInProgress = false;
     offlineReadOnly = false;
     resetOwnerDriverOrderSummaries();
     preferredOfflineUserId = "";
@@ -7919,6 +7938,14 @@
     indexCatalogProduct(item);
   }
 
+  function applyCatalogQuantityAdjustment(item, nextQuantity) {
+    const taken = Array.isArray(item.taken) ? [...item.taken] : [];
+    item.quantities = [...(item.quantities || [])];
+    item.quantities[0] = formatCatalogNumber(nextQuantity);
+    item.taken = taken;
+    recalculateCatalogProduct(item);
+  }
+
   function isWarehouseTransfer(order) {
     return /^WH2\/INT(?:\/|$)/i.test(String(order?.transferId || "").trim());
   }
@@ -9719,8 +9746,11 @@
         void loadCatalogFromCloud(requestLocationId).then((loaded) => {
           if (requestLocationId !== activeLocationId) return;
           if (!loaded) throw new Error("The updated catalog could not be found.");
-          renderProductCatalogOptions();
-          if ($("#catalog-view").classList.contains("active")) renderProductCatalogTable();
+          const preserveTaken = request.type === "Stock adjustment" && Number(request.amount) > 0;
+          renderProductCatalogOptions({ preserveTaken });
+          if ($("#catalog-view").classList.contains("active")) {
+            renderProductCatalogTable({ preserveTaken });
+          }
           renderOverview();
           return saveOfflineSnapshot();
         }).catch((error) => {
@@ -12253,10 +12283,24 @@
     submit.disabled = true;
     setAuthStatus("Signing in…");
     try {
-      const { data, error } = await supabaseClient.auth.signInWithPassword({
-        email: $("#auth-email").value.trim(),
-        password: $("#auth-password").value
-      });
+      let data;
+      let error;
+      for (let attempt = 0; attempt < 3; attempt += 1) {
+        const response = await supabaseClient.auth.signInWithPassword({
+          email: $("#auth-email").value.trim(),
+          password: $("#auth-password").value
+        });
+        data = response.data;
+        error = response.error;
+        if (!error) break;
+        const status = String(error?.status || error?.code || "");
+        const message = String(error?.message || "");
+        if (status !== "504" && !/\b504\b|gateway timeout/i.test(message)) break;
+        if (attempt < 2) {
+          setAuthStatus(`Supabase gateway timeout. Retrying (${attempt + 2}/3)…`);
+          await new Promise((resolve) => window.setTimeout(resolve, 800 * (attempt + 1)));
+        }
+      }
       if (error) throw error;
       if (!data.user) throw new Error("Supabase did not return a signed-in user.");
       await activateCloudSession(data.user);

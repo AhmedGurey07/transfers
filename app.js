@@ -63,13 +63,13 @@
         ["catalog.stock.manage", "Adjust catalog stock"],
         ["catalog.products.manage", "Add, edit, and delete catalog products"],
         ["catalog.import", "Upload or replace catalog data"],
-        ["workspace.export", "Export workspace data and backups"],
-        ["workspace.import", "Restore workspace backups"]
+        ["workspace.export", "Export workspace data"]
       ]
     },
     {
       label: "Full Admin-only",
       permissions: [
+        ["workspace.import", "Restore workspace backups"],
         ["users.manage", "Manage workspace users"],
         ["permissions.manage", "Manage user permissions"],
         ["workspace.location.switch", "Switch between all locations"],
@@ -86,7 +86,8 @@
     "permissions.manage",
     "workspace.location.switch",
     "messages.send",
-    "drivers.report.all"
+    "drivers.report.all",
+    "workspace.import"
   ]);
   const DRIVER_PERMISSION_LIMITS = new Set([
     "messages.view",
@@ -3664,10 +3665,14 @@
         .eq("location_id", activeLocationId)
         .order("id")
       : Promise.resolve(emptyResult);
-    const onlineOrdersQuery = importLocalData && isOwner && localOrdersForImport.length
-      ? fetchPagedOrderRows("id,location_id,transfer_id:data->>transferId")
-      : Promise.resolve({ data: null, error: null });
-    const [orderResult, driverResult, catalogResult, returnResult, onlineOrdersResult] = await Promise.all([
+    const importLocations = importLocalData && isOwner
+      ? [...new Set(localOrdersForImport.map((order) => order.locationId))]
+        .filter((locationId) => locationId !== activeLocationId)
+      : [];
+    const onlineOrdersQuery = Promise.all(importLocations.map((locationId) => (
+      fetchPagedOrderRows("id,location_id,transfer_id:data->>transferId", { locationId })
+    )));
+    const [orderResult, driverResult, catalogResult, returnResult, onlineOrdersResults] = await Promise.all([
       orderQuery,
       driverQuery,
       canReadCatalog
@@ -3679,17 +3684,18 @@
     ]);
     if (orderResult.error) {
       if (orderResult.error.code === "CLIENT_TIMEOUT") {
-        throw new Error("The orders query took longer than 15 seconds and was cancelled. Try syncing again; if it keeps happening, ask the Full Admin to check Supabase Database Observability and Disk I/O usage.");
+          throw new Error("The orders query took longer than 15 seconds and was cancelled. Try syncing again; if it keeps happening, ask the Full Admin to check Supabase Database Observability and Disk I/O usage.");
       }
       if (orderResult.error.code === "57014"
         || /statement timeout|canceling statement/i.test(orderResult.error.message || "")) {
-        throw new Error("Supabase timed out loading orders. Ask the Full Admin to run supabase/migrations/20261206_workspace_order_rls_performance.sql in the Supabase SQL Editor, then try again.");
+          throw new Error("Supabase canceled the orders query. Ask the Full Admin to check project Disk I/O usage and Database Observability.");
       }
       throw orderResult.error;
     }
     if (driverResult.error) throw driverResult.error;
     if (catalogResult.error) throw catalogResult.error;
-    if (onlineOrdersResult.error) throw onlineOrdersResult.error;
+    const onlineOrdersError = onlineOrdersResults.find((result) => result.error)?.error;
+    if (onlineOrdersError) throw onlineOrdersError;
     if (returnResult.error) {
       if (["42P01", "PGRST205"].includes(returnResult.error.code)) {
         returnedTiles = [];
@@ -3760,7 +3766,10 @@
         ...order,
         id: orderNumberIdMap[order.id] || order.id
       }));
-      const onlineImportRows = onlineOrdersResult.data || orderResult.data;
+      const onlineImportRows = [
+        ...orderResult.data,
+        ...onlineOrdersResults.flatMap((result) => result.data || [])
+      ];
       const onlineOrderIds = new Set(onlineImportRows.map((row) => row.id));
       const onlineTransferKeys = new Set(onlineImportRows
         .map((row) => getOrderTransferKey(
@@ -4796,8 +4805,8 @@
   }
 
   function exportWorkspaceBackup() {
-    if (cloudDeployment && (!cloudUser || !hasWorkspacePermission("workspace.export"))) {
-      showToast("You do not have permission to export a full backup.");
+    if (!cloudDeployment || !cloudUser || cloudRole !== "owner") {
+      showToast("Only the Full Admin can export a full backup.");
       return;
     }
     const backup = {
@@ -4820,8 +4829,8 @@
     status.classList.remove("error");
     try {
       if (offlineReadOnly) throw new Error("Offline access is read-only. Reconnect and reload before restoring a backup.");
-      if (!cloudDeployment || !cloudUser || !hasWorkspacePermission("workspace.import")) {
-        throw new Error("You do not have permission to restore a backup.");
+      if (!cloudDeployment || !cloudUser || cloudRole !== "owner") {
+        throw new Error("Only the Full Admin can restore a backup.");
       }
       if (file.size > 25 * 1024 * 1024) throw new Error("The backup file is larger than the 25 MB import limit.");
       const backup = JSON.parse(await file.text());
@@ -4923,6 +4932,10 @@
       void refreshOnlineWorkspace();
     }, 250);
   }
+
+  document.addEventListener("visibilitychange", () => {
+    if (!document.hidden && cloudRefreshPending && cloudUser) scheduleCloudRefresh();
+  });
 
   function scheduleWorkspaceMessageRefresh() {
     clearTimeout(messageRefreshTimer);
@@ -12967,8 +12980,8 @@
     renderAccountAvatar(cloudUser);
     $("#welcome-greeting").textContent = greetingForTime();
     $("#welcome-user").textContent = usernameForUser(cloudUser);
-    $("#export-data").hidden = cloudDeployment && !hasWorkspacePermission("workspace.export");
-    $("#import-data").hidden = !cloudDeployment || !hasWorkspacePermission("workspace.import");
+    $("#export-data").hidden = !cloudDeployment || !cloudUser || cloudRole !== "owner";
+    $("#import-data").hidden = !cloudDeployment || !cloudUser || cloudRole !== "owner";
     $("#storage-description").textContent = cloudDeployment
       ? `Signed in as ${cloudUser?.email || "workspace member"}.`
       : "Your orders are saved on this device.";

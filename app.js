@@ -2292,6 +2292,13 @@
     status.classList.toggle("error", isError);
   }
 
+  function setOrdersSyncWarning(message = "") {
+    const warning = $("#orders-sync-warning");
+    if (!warning) return;
+    $("#orders-sync-warning-message").textContent = message;
+    warning.hidden = !message;
+  }
+
   function openOfflineCacheDatabase() {
     return new Promise((resolve, reject) => {
       if (!window.indexedDB) {
@@ -3505,18 +3512,25 @@
     } else if (activeView === "print-preview") refreshPreview();
   }
 
-  async function withSupabaseQueryTimeout(queryPromise, timeoutMs = 2500) {
-    let timer;
-    const timeout = new Promise((resolve) => {
-      timer = setTimeout(() => resolve({
-        data: null,
-        error: { code: "57014", message: "Supabase query timed out." }
-      }), timeoutMs);
-    });
+  async function withSupabaseQueryTimeout(query, timeoutMs = 15000) {
+    const controller = new AbortController();
+    let timedOut = false;
+    const timer = window.setTimeout(() => {
+      timedOut = true;
+      controller.abort();
+    }, timeoutMs);
     try {
-      return await Promise.race([queryPromise, timeout]);
+      const result = await query.abortSignal(controller.signal);
+      return timedOut
+        ? { data: null, error: { code: "CLIENT_TIMEOUT", message: "Supabase query timed out." } }
+        : result;
+    } catch (error) {
+      if (timedOut) {
+        return { data: null, error: { code: "CLIENT_TIMEOUT", message: "Supabase query timed out." } };
+      }
+      throw error;
     } finally {
-      clearTimeout(timer);
+      window.clearTimeout(timer);
     }
   }
 
@@ -3664,6 +3678,9 @@
       onlineOrdersQuery
     ]);
     if (orderResult.error) {
+      if (orderResult.error.code === "CLIENT_TIMEOUT") {
+        throw new Error("The orders query took longer than 15 seconds and was cancelled. Try syncing again; if it keeps happening, ask the Full Admin to check Supabase Database Observability and Disk I/O usage.");
+      }
       if (orderResult.error.code === "57014"
         || /statement timeout|canceling statement/i.test(orderResult.error.message || "")) {
         throw new Error("Supabase timed out loading orders. Ask the Full Admin to run supabase/migrations/20261206_workspace_order_rls_performance.sql in the Supabase SQL Editor, then try again.");
@@ -3858,6 +3875,7 @@
 
     orders = loadOrders(orderData);
     drivers = loadDrivers(driverData);
+    setOrdersSyncWarning("");
     try {
       localStorage.setItem(workspaceLocalStorageKey(STORAGE_KEY), JSON.stringify(orders));
       localStorage.setItem(workspaceLocalStorageKey(DRIVERS_STORAGE_KEY), JSON.stringify(drivers));
@@ -4864,31 +4882,45 @@
     }
   }
 
+  async function refreshOnlineWorkspace() {
+    if (!cloudUser) return;
+    if (cloudRefreshInProgress) {
+      cloudRefreshPending = true;
+      return;
+    }
+    cloudRefreshPending = false;
+    cloudRefreshInProgress = true;
+    setSyncStatus("Refreshing latest workspace data…");
+    $("#retry-workspace-sync").disabled = true;
+    try {
+      if (cloudRole === "driver") await loadDriverCloudData();
+      else await loadCloudData(false);
+      setOrdersSyncWarning("");
+    } catch (error) {
+      console.error("Could not refresh shared online data.", error);
+      if (cloudRole === "driver") {
+        orders = [];
+        drivers = [];
+        selectedShaaficiDriverPhone = "";
+        selectedShaaficiOrderIndex = 0;
+        renderSavedDrivers();
+      }
+      const message = error.message || "Could not refresh online data.";
+      setOrdersSyncWarning(`Online refresh failed; this list may be out of date. ${message}`);
+      setSyncStatus(`Online refresh failed — ${message}`, true);
+    } finally {
+      cloudRefreshInProgress = false;
+      $("#retry-workspace-sync").disabled = false;
+      if (cloudRefreshPending && cloudUser) scheduleCloudRefresh();
+    }
+  }
+
   function scheduleCloudRefresh() {
     cloudRefreshPending = true;
     clearTimeout(cloudRefreshTimer);
-    cloudRefreshTimer = window.setTimeout(async () => {
-      if (!cloudUser) return;
-      if (cloudRefreshInProgress) return;
-      cloudRefreshPending = false;
-      cloudRefreshInProgress = true;
-      try {
-        if (cloudRole === "driver") await loadDriverCloudData();
-        else await loadCloudData(false);
-      } catch (error) {
-        console.error("Could not refresh shared online data.", error);
-        if (cloudRole === "driver") {
-          orders = [];
-          drivers = [];
-          selectedShaaficiDriverPhone = "";
-          selectedShaaficiOrderIndex = 0;
-          renderSavedDrivers();
-        }
-        setSyncStatus(`Online refresh failed — ${error.message}`, true);
-      } finally {
-        cloudRefreshInProgress = false;
-        if (cloudRefreshPending && cloudUser) scheduleCloudRefresh();
-      }
+    if (document.hidden) return;
+    cloudRefreshTimer = window.setTimeout(() => {
+      void refreshOnlineWorkspace();
     }, 250);
   }
 
@@ -4986,6 +5018,7 @@
         if (cloudRole === "driver" && !cloudDriverKey) {
           throw new Error("This driver account is not linked to a saved driver. Ask the Full Admin to link it.");
         }
+        if (cachedPreviewShown) cloudRefreshInProgress = true;
         const cloudDataLoad = cloudRole === "driver"
           ? loadDriverCloudData()
           : loadCloudData(false, { render: false, saveSnapshot: false });
@@ -4993,12 +5026,17 @@
           void cloudDataLoad.then(() => {
             if (cloudUser?.id !== user.id) return;
             renderLoadedWorkspaceData();
+            setOrdersSyncWarning("");
             setSyncStatus("Online · orders and drivers sync across signed-in devices.");
             void saveOfflineSnapshot();
             if (cloudRole !== "driver") void applyYesterdayOrderTransfers();
           }).catch((error) => {
             console.error("Background workspace refresh failed.", error);
+            setOrdersSyncWarning(`Online refresh failed; this list may be out of date. ${error.message || "Could not refresh online data."}`);
             setSyncStatus("Showing cached workspace · online refresh unavailable.", true);
+          }).finally(() => {
+            cloudRefreshInProgress = false;
+            if (cloudRefreshPending && cloudUser) scheduleCloudRefresh();
           });
         } else {
           await cloudDataLoad;
@@ -12677,6 +12715,10 @@
   $("#toggle-driver-notes").addEventListener("click", () => {
     driverNotesPanelOpen = !driverNotesPanelOpen;
     renderAllOrders();
+  });
+  $("#retry-workspace-sync").addEventListener("click", () => {
+    setOrdersSyncWarning("Retrying online sync…");
+    scheduleCloudRefresh();
   });
   $("#driver-notes-search").addEventListener("input", scheduleOrderSearchRender);
   $("#driver-notes-date-filter").addEventListener("input", scheduleOrderSearchRender);

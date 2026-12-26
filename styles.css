@@ -313,6 +313,8 @@ table { border-collapse: collapse; width: 100%; text-align: left; }
 .order-delete-button { color: #a64c43; }
 .order-delete-button:hover { border-color: #e7c4c0; color: #963c33; background: #fff8f7; }
 .history-filter-label { align-self: center; color: var(--muted); font-size: 10px; }
+.orders-sync-warning { margin: -10px 0 16px; padding: 10px 12px; border: 1px solid #e8c8c3; border-radius: 8px; display: flex; align-items: center; justify-content: space-between; gap: 12px; color: #963c33; background: #fff7f6; font-size: 10px; }
+.orders-sync-warning[hidden] { display: none !important; }
 .empty-state { min-height: 160px; display: flex; align-items: center; justify-content: center; flex-direction: column; gap: 6px; color: #929b90; font-size: 10px; }
 .empty-state strong { color: #485348; font-size: 12px; }
 .empty-icon { width: 31px; height: 31px; margin-bottom: 3px; border-radius: 9px; display: grid; place-items: center; background: #f2f5f1; color: #849083; font-size: 17px; }
@@ -3201,6 +3203,7 @@ form .auth-field input::placeholder {
   html[data-theme="dark"] .auth-status.error,
   html[data-theme="dark"] .pdf-import-status.error,
   html[data-theme="dark"] .sync-status.error { color: #ffaaa1; }
+  html[data-theme="dark"] .orders-sync-warning { border-color: #72504b; color: #ffaaa1; background: #302322; }
   html[data-theme="dark"] .pdf-import-status.duplicate-warning { color: #f1c87d; }
   html[data-theme="dark"] .table-card thead th {
     border-color: var(--line);

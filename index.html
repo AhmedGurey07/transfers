@@ -7,10 +7,10 @@
   <link rel="manifest" href="manifest.webmanifest?v=202611232334">
   <link rel="icon" type="image/png" sizes="512x512" href="shaafici-app-icon.png?v=202611232259">
   <title>SHAAFICI — Inventory</title>
-  <link rel="stylesheet" href="styles.css?v=web-116">
+  <link rel="stylesheet" href="styles.css?v=web-117">
   <script src="supabase-config.js"></script>
   <script src="products.js" defer></script>
-  <script src="app.js?v=web-130" defer></script>
+  <script src="app.js?v=web-131" defer></script>
 </head>
 <body>
   <section class="auth-gate" id="app-update-gate" aria-labelledby="app-update-title" hidden>
@@ -196,6 +196,10 @@
           <button class="button button-secondary order-date-reset" id="clear-order-date-filters" type="button" aria-label="Clear date filters">All dates</button>
           <button class="button button-secondary" id="remove-duplicate-orders" type="button" title="Keep the oldest order for each transfer ID in this branch and delete the duplicate copies." hidden>Remove duplicates</button>
           <button class="button button-secondary" id="toggle-driver-notes" type="button" aria-controls="driver-notes-panel" aria-expanded="false" hidden>Driver Notes</button>
+        </div>
+        <div class="orders-sync-warning" id="orders-sync-warning" role="status" aria-live="polite" hidden>
+          <span id="orders-sync-warning-message"></span>
+          <button class="button button-secondary" id="retry-workspace-sync" type="button">Retry sync</button>
         </div>
         <section class="panel location-review-panel" id="unassigned-orders-panel" hidden>
           <div class="panel-heading"><div><h2>Orders needing location review</h2><p>These existing orders did not match a known branch during migration. Assign each one before staff can access it.</p></div></div>
